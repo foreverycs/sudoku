@@ -67,13 +67,24 @@ function game_hint() {
     $cell = isset($b['cell']) ? (int)$b['cell'] : -1;
     if ($level < 1 || $level > 100 || $attemptKey === '' || $cell < 0 || $cell > 80) fail('提示参数无效');
     require_unlocked_level($c['uid'], $level);
-    $st = db()->prepare('SELECT id, completed_at FROM game_attempts WHERE user_id = ? AND level = ? AND attempt_key = ?');
-    $st->execute(array((int)$c['uid'], $level, $attemptKey));
-    $attempt = $st->fetch();
-    if (!$attempt || $attempt['completed_at']) fail('本局不存在或已完成', 409);
     $answers = load_sudoku_answers();
     if (!isset($answers[$level - 1])) fail('题目答案不存在', 500);
-    db()->prepare('UPDATE game_attempts SET used_hint = 1 WHERE id = ?')->execute(array((int)$attempt['id']));
+    $pdo = db();
+    try {
+        $pdo->beginTransaction();
+        $st = $pdo->prepare('SELECT id, completed_at FROM game_attempts WHERE user_id = ? AND level = ? AND attempt_key = ? FOR UPDATE');
+        $st->execute(array((int)$c['uid'], $level, $attemptKey));
+        $attempt = $st->fetch();
+        if (!$attempt || $attempt['completed_at']) {
+            $pdo->rollBack();
+            fail('本局不存在或已完成', 409);
+        }
+        $pdo->prepare('UPDATE game_attempts SET used_hint = 1 WHERE id = ?')->execute(array((int)$attempt['id']));
+        $pdo->commit();
+    } catch (Exception $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        fail('提示请求失败', 500);
+    }
     ok(array('cell' => $cell, 'value' => (int)$answers[$level - 1][$cell], 'usedHint' => true));
 }
 

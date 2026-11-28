@@ -65,6 +65,11 @@
   // 服务端尝试（幂等结算）：首次操作时调用 game/start 拿 attempt_key
   let attemptKey = '';
   let attemptStartP = null;
+  let gameGeneration = 0;
+  function resetGameAttempt() {
+    gameGeneration++;
+    attemptKey = ''; attemptStartP = null;
+  }
   let dailyAttemptKey = '';
   let dailyAttemptStartP = null;
   function ensureAttemptStarted() {
@@ -80,9 +85,13 @@
     }
     if (attemptKey) return Promise.resolve(attemptKey);
     if (!attemptStartP) {
+      const generation = gameGeneration, owner = currentUser, startLevel = level;
       attemptStartP = apiCall('game/start', 'POST', { level })
-        .then(d => { attemptKey = d.attempt_key; return attemptKey; })
-        .catch(e => { attemptStartP = null; throw e; });
+        .then(d => {
+          if (generation !== gameGeneration || owner !== currentUser || startLevel !== level) return null;
+          attemptKey = d.attempt_key; return attemptKey;
+        })
+        .catch(e => { if (generation === gameGeneration && owner === currentUser) attemptStartP = null; throw e; });
     }
     return attemptStartP;
   }
@@ -175,7 +184,7 @@
     dailyMode = false; dailyData = null; dailyDone = false; dailySavedDate = '';
     dailyReview = false;
     quickMode = false;
-    attemptKey = ''; attemptStartP = null; // 新关卡重置服务端尝试
+    resetGameAttempt(); // 新关卡重置服务端尝试
     dailyAttemptKey = ''; dailyAttemptStartP = null;
     $('modal-title').textContent = '恭喜完成本关！';
     $('modal-replay').style.display = '';
@@ -468,7 +477,6 @@
     if (quickMode) { startQuick(); say('已重新生成快速对局'); return; }
     if (dailyMode) { dailyStore.write({}); loadDaily(); say('今日挑战已重新开始'); return; }
     if (saved.boards) delete saved.boards[level];
-    attemptKey = ''; attemptStartP = null;
     clearInterval(timerId); timerId = null; playAcc = 0; playStart = 0;
     loadLevel(level);
     say('已重新开始第 ' + level + ' 关');
@@ -483,12 +491,16 @@
       sfx('hint'); saveGame(); render(); if (!checkComplete()) say('已填入一个正确数字'); return;
     }
     if (!currentUser) { say('请登录后使用提示'); openAuth('login'); return; }
+    const generation = gameGeneration, owner = currentUser, hintLevel = level, cell = selected, original = board[selected];
     try {
       const key = await ensureAttemptStarted();
-      const d = await apiCall('game/hint', 'POST', { level, attempt_key: key, cell: selected });
-      board[selected] = d.value; notes[selected].clear();
+      if (!key || generation !== gameGeneration || owner !== currentUser) return;
+      const d = await apiCall('game/hint', 'POST', { level: hintLevel, attempt_key: key, cell });
+      if (generation !== gameGeneration || owner !== currentUser) return;
+      if (board[cell] !== original) { say('提示已使用，但该格已修改，本局不计入排行榜'); return; }
+      board[cell] = d.value; notes[cell].clear();
       sfx('hint'); saveGame(); render(); if (!checkComplete()) say('已填入一个正确数字，本局不计入排行榜');
-    } catch (e) { say('提示失败：' + (e.message || '请检查网络')); }
+    } catch (e) { if (generation === gameGeneration && owner === currentUser) say('提示失败：' + (e.message || '请检查网络')); }
   };
   $('continue').onclick = () => loadLevel(level);
   $('daily-btn').onclick = () => loadDaily();
@@ -802,9 +814,11 @@
   // 进入今日挑战：复用棋盘，题面来自每日接口，不写 saved.boards
   async function loadDaily() {
     if (!currentUser) { say('请先登录后参加今日挑战'); openAuth('login'); return; }
+    resetGameAttempt();
     dailyAttemptKey = ''; dailyAttemptStartP = null;
     try {
       const d = await apiCall('daily', 'GET');
+      resetGameAttempt();
       dailyReview = false;
       document.body.classList.remove('daily-review-mode');
       dailyData = d;
@@ -837,8 +851,10 @@
   async function reviewDailyPuzzle(date) {
     if (!currentUser) { say('登录后可回顾每日题目'); return; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    resetGameAttempt();
     try {
       const d = await apiCall('daily/puzzle&date=' + encodeURIComponent(date), 'GET');
+      resetGameAttempt();
       dailyData = { date: date, solved: true };
       dailyMode = true; dailyReview = true; quickMode = false; dailyDone = true;
       dailySavedDate = '';
@@ -1055,16 +1071,20 @@
     el.style.display = '';
   }
 
-  let levelSubmitting = false;
+  let levelSubmitting = null;
   async function settleComplete(seconds) {
-    if (levelSubmitting) return;
-    levelSubmitting = true;
+    const generation = gameGeneration, owner = currentUser, submitLevel = level, cells = cellsToStr(board);
+    if (levelSubmitting === generation) return;
+    levelSubmitting = generation;
     try {
       let key = attemptKey;
       if (!key) { try { key = await ensureAttemptStarted(); } catch (e) { /* 启动失败则跳过 */ } }
+      if (generation !== gameGeneration || owner !== currentUser) return;
       if (!key) { say('未登录或尝试启动失败，本次成绩未计入'); return; }
       const clientSeconds = seconds;
-      const d = await apiCall('game/complete', 'POST', { level, seconds: clientSeconds, attempt_key: key, cells: cellsToStr(board) });
+      const d = await apiCall('game/complete', 'POST', { level: submitLevel, seconds: clientSeconds, attempt_key: key, cells });
+      if (generation !== gameGeneration || owner !== currentUser) return;
+      if (cellsToStr(board) !== cells) { say('提交的棋盘已通过验证，请恢复提交时的棋盘后再次提交'); return; }
       if (currentUser) {
         currentUser.exp = d.exp;
         currentUser.level = d.level;
@@ -1090,8 +1110,8 @@
       }
       if (d.levelUp) toast('🎉 升级到 Lv.' + d.level + '！');
       loadAchievements();
-    } catch (e) { say('本关验证失败：' + (e.message || '请检查网络后重试')); }
-    finally { levelSubmitting = false; }
+    } catch (e) { if (generation === gameGeneration && owner === currentUser) say('本关验证失败：' + (e.message || '请检查网络后重试')); }
+    finally { if (levelSubmitting === generation) levelSubmitting = null; }
   }
 
   // 每个账号/关卡串行上传；冲突时用户确认后才覆盖云端，旧云端由服务端留快照。
@@ -1277,6 +1297,7 @@
     const target = 34 + ((Math.random() * 8) | 0); // 34-41 线索（中等）
     const p = makePuzzle(target);
     if (!p) { say('生成快速对局失败，请重试'); return; }
+    resetGameAttempt();
     quickMode = true; dailyMode = false; dailyData = null; dailyDone = false; dailySavedDate = '';
     solution = p.solution.slice();
     board = p.cells.slice();

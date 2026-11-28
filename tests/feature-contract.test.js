@@ -138,3 +138,11 @@ test('hints use the server for ranked games, keep quick hints local, and exclude
   const daily = js.slice(js.indexOf("if (dailyMode) { say('每日挑战不提供答案提示"), js.indexOf("$('continue')"));
   assert.match(daily, /每日挑战不提供答案提示/);
 });
+
+test('game requests ignore stale responses and hint marking locks the attempt row', () => {
+  assert.match(js, /let gameGeneration = 0/);
+  assert.match(js, /generation !== gameGeneration/);
+  assert.match(js, /const generation = gameGeneration, owner = currentUser, hintLevel = level, cell = selected/);
+  assert.match(game, /SELECT id, completed_at FROM game_attempts WHERE user_id = \? AND level = \? AND attempt_key = \? FOR UPDATE/);
+  assert.match(game, /UPDATE game_attempts SET used_hint = 1/);
+});
