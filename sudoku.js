@@ -358,6 +358,18 @@
     return false;
   }
 
+  function checkComplete() {
+    if (!board.every(x => x >= 1 && x <= 9)) return false;
+    if (dailyMode) settleDaily(seconds);
+    else if (quickMode) {
+      if (board.every((value, i) => value === solution[i])) win();
+      else say('棋盘有误，请检查后再试');
+    } else if (currentUser) settleComplete(seconds);
+    else if (board.every((value, i) => !duplicate(i, value))) win();
+    else say('棋盘有误，请检查后再试');
+    return true;
+  }
+
   function enter(d) {
     if (dailyReview) { say('历史回顾为只读模式'); return; }
     if (selected < 0 || given[selected]) return;
@@ -369,18 +381,7 @@
       sfx('note');
     } else {
       board[selected] = d; notes[selected].clear();
-      if (dailyMode) {
-        saveGame(); render();
-        if (board.every(x => x >= 1 && x <= 9)) settleDaily(seconds);
-        else { sfx('place'); say('已填入 ' + d); }
-        return;
-      }
-      if (board.every(x => x >= 1 && x <= 9)) {
-        if (quickMode) win();
-        else if (currentUser) settleComplete(seconds);
-        else say('请登录后提交本关成绩');
-        saveGame(); render(); return;
-      }
+      if (checkComplete()) { saveGame(); render(); return; }
       const left = board.filter(x => !x).length;
       sfx('place');
       say(challenge ? '已填入 ' + d : '还剩 ' + left + ' 格');
@@ -397,27 +398,28 @@
     saveGame(); render();
   }
 
-  function win() {
+  function win(result) {
     sfx('win');
     if (quickMode) { updateTimer(); const t = seconds; clearInterval(timerId); timerId = null; playStart = 0; quickWin(t); return; }
     if (dailyMode) { dailyWin(); return; }
     updateTimer();
     completed.add(level);
     unlocked = Math.max(unlocked, Math.min(N, level + 1));
-    const t = seconds, prev = best[level], isRecord = !prev || t < prev;
-    if (isRecord) best[level] = t;
+    const t = result ? result.seconds : seconds, prev = best[level];
+    const isRecord = result ? !!result.isRecord : !prev || t < prev;
+    if (result) { if (result.bestSeconds) best[level] = result.bestSeconds; }
+    else if (isRecord) best[level] = t;
     saveGame();
     clearInterval(timerId); timerId = null;
     playStart = 0; // 完成停表
     $('modal-time').textContent = fmt(t);
-    $('modal-best').textContent = isRecord ? '新纪录！' : fmt(prev);
+    $('modal-best').textContent = result && result.usedHint ? '提示局不计入最佳' : isRecord ? '新纪录！' : fmt(result ? result.bestSeconds : prev);
     $('modal-record').style.display = isRecord ? 'inline-block' : 'none';
     $('modal-gain').style.display = 'none';
     shareCtx = { mode: 'level', level, seconds: t, isRecord };
     $('modal-share').style.display = '';
     $('overlay').classList.add('show');
     render();
-    if (currentUser) settleComplete(t);
   }
 
   function say(text) {
@@ -478,14 +480,14 @@
     if (selected < 0 || given[selected]) { say('先选中一个空格'); return; }
     if (quickMode) {
       board[selected] = solution[selected]; notes[selected].clear();
-      sfx('hint'); saveGame(); render(); say('已填入一个正确数字'); return;
+      sfx('hint'); saveGame(); render(); if (!checkComplete()) say('已填入一个正确数字'); return;
     }
     if (!currentUser) { say('请登录后使用提示'); openAuth('login'); return; }
     try {
       const key = await ensureAttemptStarted();
       const d = await apiCall('game/hint', 'POST', { level, attempt_key: key, cell: selected });
       board[selected] = d.value; notes[selected].clear();
-      sfx('hint'); saveGame(); render(); say('已填入一个正确数字，本局不计入排行榜');
+      sfx('hint'); saveGame(); render(); if (!checkComplete()) say('已填入一个正确数字，本局不计入排行榜');
     } catch (e) { say('提示失败：' + (e.message || '请检查网络')); }
   };
   $('continue').onclick = () => loadLevel(level);
@@ -1080,7 +1082,7 @@
         $('modal-time').textContent = fmt(seconds);
         saveGame();
       }
-      win();
+      win(d);
       renderModalGain(d);
       if (d.newAchievements && d.newAchievements.length) {
         sfx('unlock');

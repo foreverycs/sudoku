@@ -121,9 +121,9 @@ test('normal puzzle answers stay server-side and API errors use redacted daily l
 });
 
 test('quick games complete locally instead of using ranked server validation', () => {
-  const enter = js.slice(js.indexOf('function enter('), js.indexOf('function erase('));
-  assert.match(enter, /if \(quickMode\) win\(\)/);
-  assert.match(enter, /else if \(currentUser\) settleComplete\(seconds\)/);
+  const complete = js.slice(js.indexOf('function checkComplete('), js.indexOf('function enter('));
+  assert.match(complete, /value === solution\[i\]/);
+  assert.match(complete, /else if \(currentUser\) settleComplete\(seconds\)/);
 });
 
 test('hints use the server for ranked games, keep quick hints local, and exclude hinted records', () => {
