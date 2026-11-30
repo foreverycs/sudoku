@@ -33,7 +33,8 @@
   let best = (saved.best && typeof saved.best === 'object') ? saved.best : {};
   let challenge = !!saved.challenge;
 
-  let board = [], given = [], notes = [], selected = -1, noteMode = false, history = [], seconds = 0, timerId = null, sayTimer = null, playAcc = 0, playStart = 0;
+  let board = [], given = [], notes = [], selected = -1, noteMode = false, history = [], redoStack = [], seconds = 0, timerId = null, sayTimer = null, playAcc = 0, playStart = 0;
+  let hintCount = 0, errorCount = 0;
   let solution = [];
 
   // ===== 每日挑战（dailyMode 复用棋盘，不写 saved.boards / 不占 completed） =====
@@ -201,6 +202,7 @@
     const nb = st && st.notes;
     notes = Array.from({ length: 81 }, (_, i) => Array.isArray(nb && nb[i]) ? new Set(nb[i].filter(x => x >= 1 && x <= 9)) : new Set());
     history = []; selected = -1;
+    redoStack = []; hintCount = 0; errorCount = 0;
     seconds = Math.min(1e5, Math.max(0, (st && st.seconds) | 0));
     noteMode = false;
     $('notes').classList.remove('active');
@@ -385,6 +387,7 @@
     if (!playStart) startTimer(); // 首次操作（填数/笔记）才开始计时
     if (currentUser) ensureAttemptStarted().catch(() => { /* 启动失败不阻塞本地操作，结算时再试 */ });
     history.push({ board: board.slice(), notes: notes.map(s => new Set(s)) });
+    redoStack = [];
     if (noteMode) {
       if (notes[selected].has(d)) notes[selected].delete(d); else notes[selected].add(d);
       sfx('note');
@@ -392,6 +395,7 @@
       board[selected] = d; notes[selected].clear();
       if (checkComplete()) { saveGame(); render(); return; }
       const left = board.filter(x => !x).length;
+      if (d !== solution[selected]) errorCount++;
       sfx('place');
       say(challenge ? '已填入 ' + d : '还剩 ' + left + ' 格');
     }
@@ -402,9 +406,34 @@
     if (dailyReview) { say('历史回顾为只读模式'); return; }
     if (selected < 0 || given[selected]) return;
     history.push({ board: board.slice(), notes: notes.map(s => new Set(s)) });
+    redoStack = [];
     board[selected] = 0; notes[selected].clear();
     sfx('erase');
     saveGame(); render();
+  }
+
+  function snapshot() { return { board: board.slice(), notes: notes.map(s => new Set(s)) }; }
+  function applySnapshot(h) { board = h.board.slice(); notes = h.notes.map(s => new Set(s)); saveGame(); render(); }
+  function undoMove() {
+    if (dailyReview) { say('历史回顾为只读模式'); return; }
+    const h = history.pop();
+    if (!h) { say('暂无可撤销操作'); return; }
+    redoStack.push(snapshot());
+    if (redoStack.length > 200) redoStack.shift();
+    applySnapshot(h);
+  }
+  function redoMove() {
+    if (dailyReview) { say('历史回顾为只读模式'); return; }
+    const h = redoStack.pop();
+    if (!h) { say('暂无可重做操作'); return; }
+    history.push(snapshot());
+    applySnapshot(h);
+  }
+
+  function reviewLine(t) {
+    const blanks = given.filter(v => !v).length || 1;
+    const avg = Math.max(1, Math.round((t || 0) / blanks));
+    return '提示 ' + hintCount + ' 次 · 错误 ' + errorCount + ' 次 · 平均每格 ' + avg + ' 秒';
   }
 
   function win(result) {
@@ -423,6 +452,7 @@
     playStart = 0; // 完成停表
     $('modal-time').textContent = fmt(t);
     $('modal-best').textContent = result && result.usedHint ? '提示局不计入最佳' : isRecord ? '新纪录！' : fmt(result ? result.bestSeconds : prev);
+    $('modal-review').textContent = reviewLine(t);
     $('modal-record').style.display = isRecord ? 'inline-block' : 'none';
     $('modal-gain').style.display = 'none';
     shareCtx = { mode: 'level', level, seconds: t, isRecord };
@@ -469,10 +499,8 @@
   }
 
   // 事件绑定
-  $('undo').onclick = () => {
-    const h = history.pop();
-    if (h) { board = h.board; notes = h.notes; saveGame(); render(); } else say('暂无可撤销操作');
-  };
+  $('undo').onclick = undoMove;
+  $('redo').onclick = redoMove;
   $('restart').onclick = () => {
     if (quickMode) { startQuick(); say('已重新生成快速对局'); return; }
     if (dailyMode) { dailyStore.write({}); loadDaily(); say('今日挑战已重新开始'); return; }
@@ -488,6 +516,7 @@
     if (selected < 0 || given[selected]) { say('先选中一个空格'); return; }
     if (quickMode) {
       board[selected] = solution[selected]; notes[selected].clear();
+      hintCount++; redoStack = [];
       sfx('hint'); saveGame(); render(); if (!checkComplete()) say('已填入一个正确数字'); return;
     }
     if (!currentUser) { say('请登录后使用提示'); openAuth('login'); return; }
@@ -499,6 +528,7 @@
       if (generation !== gameGeneration || owner !== currentUser) return;
       if (board[cell] !== original) { say('提示已使用，但该格已修改，本局不计入排行榜'); return; }
       board[cell] = d.value; notes[cell].clear();
+      hintCount++; redoStack = [];
       sfx('hint'); saveGame(); render(); if (!checkComplete()) say('已填入一个正确数字，本局不计入排行榜');
     } catch (e) { if (generation === gameGeneration && owner === currentUser) say('提示失败：' + (e.message || '请检查网络')); }
   };
@@ -521,6 +551,9 @@
   // 键盘
   document.addEventListener('keydown', e => {
     if (overlay.classList.contains('show')) { if (e.key === 'Escape') overlay.classList.remove('show'); return; }
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redoMove(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); redoMove(); return; }
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); undoMove(); return; }
     if (e.key >= '1' && e.key <= '9') { enter(+e.key); return; }
     if (e.key === 'Backspace' || e.key === 'Delete') { erase(); return; }
     if (selected >= 0 && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
@@ -836,6 +869,7 @@
       notes = Array.from({ length: 81 }, (_, i) => new Set(sd && Array.isArray(sd.notes && sd.notes[i]) ? sd.notes[i].filter(x => x >= 1 && x <= 9) : []));
       seconds = Math.min(1e5, Math.max(0, (sd && sd.seconds) | 0));
       history = []; selected = -1; noteMode = false;
+      redoStack = []; hintCount = 0; errorCount = 0;
       $('notes').classList.remove('active');
       playAcc = seconds * 1000; playStart = 0;
       updateTimer();
@@ -863,6 +897,7 @@
       given = board.map(() => true);
       notes = Array.from({ length: 81 }, () => new Set());
       history = []; selected = -1; seconds = 0; playAcc = 0; playStart = 0;
+      redoStack = []; hintCount = 0; errorCount = 0;
       clearInterval(timerId); timerId = null;
       $('modal-title').textContent = '每日题目回顾';
       $('modal-replay').style.display = 'none';
@@ -887,6 +922,7 @@
     $('modal-next').textContent = '返回闯关 ›';
     $('modal-time').textContent = fmt(t);
     $('modal-best').textContent = '每日限定';
+    $('modal-review').textContent = reviewLine(t);
     $('modal-record').style.display = 'none';
     $('modal-gain').style.display = 'none';
     shareCtx = { mode: 'daily', seconds: t, isRecord: false };
@@ -1304,6 +1340,7 @@
     given = board.map(x => x > 0);
     notes = Array.from({ length: 81 }, () => new Set());
     history = []; selected = -1; seconds = 0; noteMode = false;
+    redoStack = []; hintCount = 0; errorCount = 0;
     $('notes').classList.remove('active');
     $('modal-share').style.display = 'none';
     render();
@@ -1319,6 +1356,7 @@
     $('modal-record').style.display = 'none';
     $('modal-time').textContent = fmt(t);
     $('modal-best').textContent = '--';
+    $('modal-review').textContent = reviewLine(t);
     $('modal-gain').style.display = 'none';
     shareCtx = { mode: 'quick', seconds: t, isRecord: false };
     $('modal-share').style.display = '';
@@ -1626,6 +1664,24 @@
     $('backup-import').disabled = true; refreshBackupStatus();
   }
 
+  async function changeNickname() {
+    const v = $('nick-input').value.trim();
+    if (v.length < 2 || v.length > 20) { say('昵称需 2-20 个字符'); return; }
+    try {
+      const d = await apiCall('me/nickname', 'POST', { nickname: v });
+      if (currentUser && d.user) {
+        currentUser.nickname = d.user.nickname;
+        if (profileData && profileData.user) profileData.user.nickname = d.user.nickname;
+      }
+      $('nick-input').value = '';
+      $('nickname-overlay').classList.remove('show');
+      updateUserUI();
+      if (profileData) renderProfile(profileData);
+      loadLeaderboard();
+      say('昵称已更新');
+    } catch (e) { say('修改失败：' + e.message); }
+  }
+
   async function changePassword() {
     const old = $('pw-old').value, n1 = $('pw-new').value, n2 = $('pw-new2').value;
     if (n1.length < 6 || n1.length > 64) { say('新密码长度需 6-64 位'); return; }
@@ -1704,6 +1760,11 @@
       updateUserUI(); setLeaderScope('all'); closeProfile();
       say('已退出登录，进度将仅保存在本地');
     };
+    $('me-nickname').onclick = () => { $('nick-input').value = (currentUser && currentUser.nickname) || ''; $('nickname-overlay').classList.add('show'); $('nick-input').focus(); $('nick-input').select(); };
+    $('nickname-close').onclick = () => $('nickname-overlay').classList.remove('show');
+    $('nick-submit').onclick = changeNickname;
+    $('nickname-overlay').addEventListener('click', e => { if (e.target === $('nickname-overlay')) $('nickname-overlay').classList.remove('show'); });
+    $('nickname-overlay').addEventListener('keydown', e => { if (e.key === 'Enter') changeNickname(); });
     $('me-password').onclick = () => { $('pw-old').value = ''; $('pw-new').value = ''; $('pw-new2').value = ''; $('password-overlay').classList.add('show'); };
     $('me-export').onclick = exportMyData;
     $('me-backups').onclick = openBackupManager;
@@ -1925,7 +1986,30 @@
   // ===== PWA：注册 Service Worker（离线缓存，断网可玩） =====
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js').catch(() => { /* 不支持或失败时忽略 */ });
+      navigator.serviceWorker.register('/sw.js').then(reg => {
+        const promptUpdate = () => showUpdateBanner(reg);
+        if (reg.waiting && navigator.serviceWorker.controller) promptUpdate();
+        reg.addEventListener('updatefound', () => {
+          const installing = reg.installing;
+          if (!installing) return;
+          installing.addEventListener('statechange', () => {
+            if (installing.state === 'installed' && navigator.serviceWorker.controller) promptUpdate();
+          });
+        });
+      }).catch(() => { /* 不支持或失败时忽略 */ });
     });
+  }
+
+  function showUpdateBanner(reg) {
+    if (document.getElementById('update-banner')) return;
+    const b = document.createElement('button');
+    b.id = 'update-banner';
+    b.type = 'button';
+    b.textContent = '有新版本，点击刷新';
+    b.onclick = () => {
+      if (reg && reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      location.reload();
+    };
+    document.body.append(b);
   }
 })();

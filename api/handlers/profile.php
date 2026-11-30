@@ -27,6 +27,22 @@ function me_avatar_put() {
     ok(['user' => user_pub((int)$c['uid'])]);
 }
 
+/** POST me/nickname：修改昵称（2-20 个字符，去除控制字符） */
+function me_nickname_put() {
+    $c = current_user();
+    $b = body();
+    $nick = isset($b['nickname']) ? trim((string)$b['nickname']) : '';
+    if ($nick === '') fail('昵称不能为空');
+    if (!preg_match('//u', $nick)) fail('昵称包含非法字符');
+    $nick = preg_replace('/[\x00-\x1F\x7F]/u', '', $nick);
+    if ($nick === '' || preg_match('/[<>]/', $nick)) fail('昵称包含非法字符');
+    preg_match_all('/./us', $nick, $chars);
+    $len = count($chars[0]);
+    if ($len < 2 || $len > 20) fail('昵称需 2-20 个字符');
+    db()->prepare('UPDATE users SET nickname = ? WHERE id = ?')->execute(array($nick, (int)$c['uid']));
+    ok(array('user' => user_pub((int)$c['uid'])));
+}
+
 /** POST me/password：修改密码（校验旧密码，token_version+1 使旧会话失效，返回新 token） */
 function me_password_put() {
     $c = current_user();

@@ -146,3 +146,31 @@ test('game requests ignore stale responses and hint marking locks the attempt ro
   assert.match(game, /SELECT id, completed_at FROM game_attempts WHERE user_id = \? AND level = \? AND attempt_key = \? FOR UPDATE/);
   assert.match(game, /UPDATE game_attempts SET used_hint = 1/);
 });
+
+test('nickname change is validated and rate limited', () => {
+  assert.match(profile, /function me_nickname_put\(\)/);
+  assert.match(profile, /昵称需 2-20 个字符/);
+  assert.match(profile, /UPDATE users SET nickname = \?/);
+  assert.match(router, /me\/nickname/);
+  assert.match(router, /me_nickname/);
+  assert.match(html, /id="nick-input"/);
+  assert.match(js, /async function changeNickname\(\)/);
+});
+
+test('redo stack is cleared on new moves and restores snapshots', () => {
+  assert.match(js, /redoStack = \[\]/);
+  assert.match(js, /function undoMove\(\)/);
+  assert.match(js, /function redoMove\(\)/);
+  assert.match(html, /id="redo"/);
+  assert.match(js, /redoStack\.push\(snapshot\(\)\)/);
+  assert.match(js, /redoStack = \[\]; hintCount = 0; errorCount = 0/);
+});
+
+test('completion modal shows review stats and update banner prompts reload', () => {
+  assert.match(html, /id="modal-review"/);
+  assert.match(js, /function reviewLine\(t\)/);
+  assert.match(js, /提示 ' \+ hintCount \+ ' 次 · 错误 ' \+ errorCount/);
+  assert.match(js, /function showUpdateBanner\(reg\)/);
+  assert.match(js, /有新版本，点击刷新/);
+  assert.match(read('sw.js'), /SKIP_WAITING/);
+});

@@ -44,10 +44,10 @@ test('游客按数独规则本地完成，登录用户和每日挑战使用服�
 test('两种提示均检查完成，提示局依据服务器结果而非本地计时更新最佳', () => {
   const hint = extract("  $('hint').onclick", "  $('continue').onclick");
   assert.equal((hint.match(/checkComplete\(\)/g) || []).length, 2);
-  const win = extract('  function win(', '  function say(');
+  const win = extract('  function reviewLine(', '  function say(');
   const elements = {};
   const context = vm.createContext({ quickMode: false, dailyMode: false, completed: new Set(), unlocked: 1, N: 100, level: 1,
-    seconds: 12, best: { 1: 50 }, timerId: 1, playStart: 1, shareCtx: null,
+    seconds: 12, best: { 1: 50 }, timerId: 1, playStart: 1, shareCtx: null, hintCount: 0, errorCount: 0, given: Array.from({ length: 81 }, () => false),
     $: id => elements[id] ||= { style: {}, classList: { add() {} } },
     sfx() {}, updateTimer() {}, saveGame() {}, clearInterval() {}, render() {}, fmt: String });
   vm.runInContext(win, context);
@@ -55,4 +55,22 @@ test('两种提示均检查完成，提示局依据服务器结果而非本地�
   assert.equal(context.best[1], 50);
   assert.equal(elements['modal-best'].textContent, '提示局不计入最佳');
   assert.equal(elements['modal-record'].style.display, 'none');
+});
+
+test('撤销后可重做，新落子会清空重做栈', () => {
+  const code = extract('  function snapshot()', '  function reviewLine(');
+  const ctx = vm.createContext({
+    board: [5], notes: [new Set([1])], history: [], redoStack: [], dailyReview: false,
+    saveGame() {}, render() {}, say() {}
+  });
+  vm.runInContext(code, ctx);
+  ctx.history.push({ board: [0], notes: [new Set()] });
+  ctx.undoMove();
+  assert.deepEqual(ctx.board, [0]);
+  assert.equal(ctx.redoStack.length, 1);
+  ctx.redoMove();
+  assert.deepEqual(ctx.board, [5]);
+  assert.deepEqual([...ctx.notes[0]], [1]);
+  assert.equal(ctx.redoStack.length, 0);
+  assert.equal(ctx.history.length, 1);
 });

@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <script src="sudoku-storage.js?v=2"></script>
 <title>数独 · 静心一刻</title>
-  <link rel="stylesheet" href="sudoku.css?v=38">
+  <link rel="stylesheet" href="sudoku.css?v=39">
 </head>
 <body>
 <div class="shell">
@@ -53,7 +53,7 @@
   <h3 class="num-head">选择数字</h3>
   <div class="numbers" id="numbers"></div>
   <p class="number-hint">也可以使用键盘输入数字，方向键移动格子。</p>
-  <div class="controls"><button class="control" id="restart">↻ 重新开始</button><button class="control" id="undo">↶ 撤销</button><button class="control" id="notes">✎ 笔记</button><button class="control" id="erase">⌫ 擦除</button><button class="control" id="hint">✦ 提示</button></div>
+  <div class="controls"><button class="control" id="restart">↻ 重新开始</button><button class="control" id="undo">↶ 撤销</button><button class="control" id="redo">↷ 重做</button><button class="control" id="notes">✎ 笔记</button><button class="control" id="erase">⌫ 擦除</button><button class="control" id="hint">✦ 提示</button></div>
   <div class="message" id="message"></div>
 </section>
 <aside class="side">
@@ -102,6 +102,7 @@
       <div><span>本关用时</span><strong id="modal-time">00:00</strong></div>
       <div><span>最佳成绩</span><strong id="modal-best">--</strong></div>
     </div>
+    <div class="modal-review" id="modal-review"></div>
     <div class="modal-gain" id="modal-gain" style="display:none"></div>
     <div class="modal-actions">
       <button class="modal-btn ghost" id="modal-replay">重玩本关</button>
@@ -172,6 +173,7 @@
     </div>
     <div class="pf-history" id="pf-history"><span class="pf-empty">选择关卡查看可恢复版本</span></div>
     <div class="pf-account">
+      <button class="modal-btn ghost" id="me-nickname" type="button">修改昵称</button>
       <button class="modal-btn ghost" id="me-password" type="button">修改密码</button>
       <button class="modal-btn ghost" id="me-export" type="button">导出数据</button>
       <button class="modal-btn ghost" id="me-backups" type="button">存档管理</button>
@@ -192,6 +194,15 @@
     <div class="backup-preview" id="backup-preview"></div>
     <button class="modal-btn primary backup-action" id="backup-import" type="button" disabled>确认恢复</button>
     <button class="modal-btn ghost backup-action backup-clear" id="backup-clear" type="button">清空云端棋盘与每日记录</button>
+  </div>
+</div>
+<!-- 修改昵称 -->
+<div class="overlay" id="nickname-overlay">
+  <div class="modal auth-modal">
+    <button class="auth-close" id="nickname-close" aria-label="关闭">✕</button>
+    <h3>修改昵称</h3>
+    <div class="auth-field"><label>新昵称（2-20 个字符）</label><input id="nick-input" class="auth-input" maxlength="20" autocomplete="nickname"></div>
+    <button class="modal-btn primary pw-submit" id="nick-submit" type="button">保存</button>
   </div>
 </div>
 <!-- 修改密码 -->
@@ -262,6 +273,6 @@
 </div>
 <div class="toasts" id="toasts"></div>
 <script src="sudoku-data.js?v=18"></script>
-<script src="sudoku.js?v=48"></script>
+<script src="sudoku.js?v=49"></script>
 </body>
 </html>

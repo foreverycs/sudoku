@@ -84,6 +84,11 @@ try {
     if ($method === 'GET'  && $r === 'me/stats')      return me_stats();
     if ($method === 'GET'  && $r === 'profile')       return profile_get();
     if ($method === 'PUT'  && $r === 'me/avatar')     return me_avatar_put();
+    if ($method === 'POST' && $r === 'me/nickname') {
+        $rateUser = current_user();
+        if (!rate_limit_check('me_nickname', 'uid:' . (int)$rateUser['uid'], 5, 3600)) fail('修改昵称过于频繁', 429);
+        return me_nickname_put();
+    }
     if ($method === 'POST' && $r === 'me/password') {
         $rateUser = current_user();
         if (!rate_limit_check('me_password', 'uid:' . (int)$rateUser['uid'], 6, 3600)) fail('修改密码过于频繁', 429);
