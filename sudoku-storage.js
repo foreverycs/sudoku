@@ -5,11 +5,19 @@
   const SETTINGS_KEY = 'quiet-sudoku-settings';
 
   function create(storage) {
+    // 仅清理已废弃的游客存档，不触碰账号缓存、登录令牌或偏好设置。
+    [GUEST_KEY, dailyKey(GUEST_KEY)].forEach(function (key) {
+      try { storage.removeItem(key); } catch (e) { /* 清理失败也不再读取游客存档 */ }
+    });
+
     function readKey(key) {
+      if (key === GUEST_KEY || key === dailyKey(GUEST_KEY)) return {};
       try { return JSON.parse(storage.getItem(key) || '{}'); } catch (e) { return {}; }
     }
 
     function writeKey(key, value) {
+      // 游客状态由当前游戏页面的内存维护，不写入 localStorage/sessionStorage。
+      if (key === GUEST_KEY || key === dailyKey(GUEST_KEY)) return false;
       try { storage.setItem(key, JSON.stringify(value)); return true; } catch (e) { return false; }
     }
 
@@ -21,22 +29,9 @@
       return 'quiet-sudoku-daily-' + (progressKey === GUEST_KEY ? 'guest' : progressKey);
     }
 
-    function hasProgress(data) {
-      if (!data || typeof data !== 'object') return false;
-      if ((data.completed && data.completed.length) || (data.unlocked | 0) > 1) return true;
-      return !!(data.boards && Object.keys(data.boards).length);
-    }
-
-    function activate(userId, importGuest, confirmImport) {
+    function activate(userId) {
       const key = userId ? userKey(userId) : GUEST_KEY;
-      const guest = readKey(GUEST_KEY);
-      let account = readKey(key);
-      if (userId && importGuest && !hasProgress(account) && hasProgress(guest)
-          && confirmImport && confirmImport()) {
-        writeKey(key, guest);
-        account = readKey(key);
-      }
-      return { key: key, data: account };
+      return { key: key, data: readKey(key) };
     }
 
     return {
@@ -49,7 +44,6 @@
       },
       userKey: userKey,
       dailyKey: dailyKey,
-      hasProgress: hasProgress,
       activate: activate
     };
   }

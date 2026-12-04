@@ -17,7 +17,8 @@
   try { localStorageRef = window.localStorage; } catch (e) { /* storage disabled */ }
   const safeLocalStorage = {
     getItem(key) { try { return localStorageRef ? localStorageRef.getItem(key) : null; } catch (e) { return null; } },
-    setItem(key, value) { try { if (localStorageRef) localStorageRef.setItem(key, value); } catch (e) { /* storage disabled */ } }
+    setItem(key, value) { try { if (localStorageRef) localStorageRef.setItem(key, value); } catch (e) { /* storage disabled */ } },
+    removeItem(key) { try { if (localStorageRef) localStorageRef.removeItem(key); } catch (e) { /* storage disabled */ } }
   };
   const storage = window.SudokuStorage.create(safeLocalStorage);
   let saveKey = storage.guestKey;
@@ -42,6 +43,7 @@
   const dailyStore = {
     key() { return storage.dailyKey(saveKey); },
     read() {
+      if (saveKey === storage.guestKey) return {};
       try {
         const key = this.key();
         let raw = localStorage.getItem(key);
@@ -50,7 +52,7 @@
           if (raw !== null) {
             let legacy = {};
             try { legacy = JSON.parse(raw) || {}; } catch (e) { legacy = {}; }
-            const accept = saveKey === storage.guestKey || window.confirm('发现此设备旧版的每日挑战进度。是否迁入当前存档？');
+            const accept = window.confirm('发现此设备旧版的每日挑战进度。是否迁入当前存档？');
             if (accept) { localStorage.setItem(key, raw); localStorage.removeItem(DAILY_KEY); }
             else return {};
           }
@@ -58,7 +60,10 @@
         return JSON.parse(raw || '{}');
       } catch { return {}; }
     },
-    write(d) { try { localStorage.setItem(this.key(), JSON.stringify(d)); } catch { /* 禁用时不保存 */ } }
+    write(d) {
+      if (saveKey === storage.guestKey) return;
+      try { localStorage.setItem(this.key(), JSON.stringify(d)); } catch { /* 禁用时不保存 */ }
+    }
   };
   let dailyMode = false, dailyData = null, dailyDone = false, dailySavedDate = '';
   let dailyReview = false;
@@ -135,16 +140,15 @@
   const difficulty = l => ['入门', '入门', '简单', '简单', '中等', '中等', '困难', '困难', '挑战', '挑战'][Math.min(9, Math.floor((l - 1) / 10))];
 
   function persist() {
+    if (saveKey === storage.guestKey) return; // 游客试玩仅保留当前页面内存状态。
     store.write({ unlocked, completed: [...completed], level, boards: saved.boards || {}, challenge, best });
   }
-  function activateUserStorage(user, offerGuestImport) {
+  function activateUserStorage(user) {
     const uid = user && (user.id || user.uid);
     if (!uid) return false;
     const nextKey = storage.userKey(uid);
     if (saveKey === nextKey) return false;
-    const active = storage.activate(uid, offerGuestImport, () =>
-      window.confirm('发现本设备的游客进度。是否导入到账号？游客进度仍会保留。')
-    );
+    const active = storage.activate(uid);
     saveKey = active.key;
     saved = active.data;
     unlocked = clamp(saved.unlocked || 1, 1, N);
@@ -158,7 +162,7 @@
     return true;
   }
   function activateGuestStorage() {
-    if (saveKey === 'quiet-sudoku') return;
+    if (saveKey === storage.guestKey) return;
     saveKey = storage.guestKey;
     saved = store.read();
     unlocked = clamp(saved.unlocked || 1, 1, N);
@@ -1762,7 +1766,7 @@
       tokenSet(''); currentUser = null;
       activateGuestStorage();
       updateUserUI(); setLeaderScope('all'); closeProfile();
-      say('已退出登录，进度将仅保存在本地');
+      say('已退出登录，游客试玩进度不会保存，刷新或关闭页面后清空');
     };
     $('me-nickname').onclick = () => { $('nick-input').value = (currentUser && currentUser.nickname) || ''; $('nickname-overlay').classList.add('show'); $('nick-input').focus(); $('nick-input').select(); };
     $('nickname-close').onclick = () => $('nickname-overlay').classList.remove('show');
@@ -1791,6 +1795,7 @@
 
   function updateUserUI() {
     const loginBtn = $('login-btn'), chip = $('user-chip');
+    $('guest-notice').hidden = !!currentUser;
     if (currentUser) {
       loginBtn.style.display = 'none';
       chip.style.display = 'inline-flex';
@@ -1801,7 +1806,7 @@
     } else {
       loginBtn.style.display = '';
       chip.style.display = 'none';
-      $('foot').textContent = '你的进度仅保存在此设备的浏览器中。';
+      $('foot').textContent = '当前为游客试玩，进度不会保存，刷新或关闭页面后清空。登录后可保存并同步账号进度。';
       renderLevelCard(null);
       renderAchievements([]);
     }
@@ -1898,7 +1903,7 @@
     try {
       const d = await apiCall('auth/me', 'GET');
       currentUser = d.user;
-      activateUserStorage(currentUser, false);
+      activateUserStorage(currentUser);
       currentUser.expNext = d.expNext || 100;
       currentUser.levelExp = d.levelExp || 0;
         updateUserUI();
@@ -1918,6 +1923,7 @@
 
   function bindAuth() {
     $('login-btn').onclick = () => openAuth('login');
+    $('guest-login').onclick = () => openAuth('login');
     $('tab-login').onclick = () => switchAuthTab('login');
     $('tab-register').onclick = () => switchAuthTab('register');
     $('auth-close').onclick = closeAuth;
@@ -1935,7 +1941,7 @@
       try {
         const d = await apiCall('auth/login', 'POST', { username, password });
         tokenSet(d.token); currentUser = d.user;
-        activateUserStorage(currentUser, true);
+        activateUserStorage(currentUser);
         currentUser.expNext = d.expNext || 100;
         currentUser.levelExp = d.levelExp || 0;
         updateUserUI(); closeAuth();
@@ -1965,7 +1971,7 @@
       try {
         const d = await apiCall('auth/register', 'POST', { username, password, nickname });
         tokenSet(d.token); currentUser = d.user;
-        activateUserStorage(currentUser, true);
+        activateUserStorage(currentUser);
         currentUser.expNext = d.expNext || 100;
         currentUser.levelExp = d.levelExp || 0;
         updateUserUI(); closeAuth();
