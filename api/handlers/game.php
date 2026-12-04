@@ -325,15 +325,21 @@ function achievements_list() {
     ok(array('achievements' => $rows, 'stats' => $stats));
 }
 
-/** GET me/stats：我的统计（完成数/总时长/最佳各关） */
+/** GET me/stats：完成关卡含提示局，最佳成绩仅含无提示局。 */
 function me_stats() {
     $c = current_user();
     $stats = user_stats($c['uid']);
+    $st = db()->prepare('SELECT DISTINCT level FROM game_records WHERE user_id = ? ORDER BY level');
+    $st->execute(array($c['uid']));
+    $completedLevels = array();
+    foreach ($st->fetchAll() as $r) $completedLevels[] = (int)$r['level'];
+    $unlocked = min(100, ($completedLevels ? max($completedLevels) : 0) + 1);
     $st = db()->prepare('SELECT level, MIN(seconds) AS best FROM game_records WHERE user_id = ? AND used_hint = 0 GROUP BY level ORDER BY level');
     $st->execute([$c['uid']]);
     $bestByLevel = array();
     foreach ($st->fetchAll() as $r) $bestByLevel[(int)$r['level']] = (int)$r['best'];
-    ok(array('stats' => $stats, 'bestByLevel' => $bestByLevel));
+    ok(array('stats' => $stats, 'completedLevels' => $completedLevels,
+        'unlocked' => $unlocked, 'bestByLevel' => $bestByLevel));
 }
 
 /** 排序：该关最佳用时短优先（无用时排后） */

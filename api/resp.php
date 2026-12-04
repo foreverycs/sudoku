@@ -14,7 +14,13 @@ function ok($data = null) {
 }
 
 function fail($msg, $code = 400, $extra = null) {
-    if ((int)$code >= 500) api_log_error($msg, $code);
+    if ((int)$code >= 500) {
+        api_log_error($msg, $code);
+        $requestId = api_request_id();
+        header('X-Request-ID: ' . $requestId);
+        $msg = '服务器暂时不可用，请稍后重试（错误编号：' . $requestId . '）';
+        $extra = array('requestId' => $requestId);
+    }
     $out = array('ok' => false, 'error' => $msg);
     if ($extra !== null) $out['extra'] = $extra;
     json_out($out, $code);

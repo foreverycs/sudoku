@@ -393,10 +393,11 @@
       sfx('note');
     } else {
       board[selected] = d; notes[selected].clear();
+      const conflict = duplicate(selected, d);
+      if (conflict) errorCount++;
       if (checkComplete()) { saveGame(); render(); return; }
       const left = board.filter(x => !x).length;
-      if (d !== solution[selected]) errorCount++;
-      sfx('place');
+      sfx(conflict && !challenge ? 'wrong' : 'place');
       say(challenge ? '已填入 ' + d : '还剩 ' + left + ' 格');
     }
     saveGame(); render();
@@ -433,7 +434,7 @@
   function reviewLine(t) {
     const blanks = given.filter(v => !v).length || 1;
     const avg = Math.max(1, Math.round((t || 0) / blanks));
-    return '提示 ' + hintCount + ' 次 · 错误 ' + errorCount + ' 次 · 平均每格 ' + avg + ' 秒';
+    return '提示 ' + hintCount + ' 次 · 冲突 ' + errorCount + ' 次 · 平均每格 ' + avg + ' 秒';
   }
 
   function win(result) {
@@ -1334,6 +1335,9 @@
     const p = makePuzzle(target);
     if (!p) { say('生成快速对局失败，请重试'); return; }
     resetGameAttempt();
+    dailyReview = false;
+    document.body.classList.remove('daily-review-mode');
+    dailyAttemptKey = ''; dailyAttemptStartP = null;
     quickMode = true; dailyMode = false; dailyData = null; dailyDone = false; dailySavedDate = '';
     solution = p.solution.slice();
     board = p.cells.slice();
@@ -1818,26 +1822,37 @@
   function closeAuth() { $('auth-overlay').classList.remove('show'); }
 
   // 云同步：云端为准拉取，合并本地独有关卡并上传备份
+  let progressSyncGeneration = 0;
   async function syncProgress() {
-    if (!currentUser) return;
+    if (!currentUser) return false;
+    const owner = currentUser, ownerKey = saveKey, generation = ++progressSyncGeneration;
+    const isCurrent = () => currentUser === owner && saveKey === ownerKey && generation === progressSyncGeneration;
     let cloud = {};
-    try { cloud = (await apiCall('progress', 'GET')).progress || {}; } catch { return; }
-    // 方案一：同步完成状态/最佳成绩/解锁进度，保证同一账号跨设备一致
+    try { cloud = (await apiCall('progress', 'GET')).progress || {}; } catch { return false; }
+    if (!isCurrent()) return false;
+    // 完成状态独立于最佳成绩：提示局也能通关，但不能生成排行榜成绩。
     let statChanged = false;
     try {
       const st = await apiCall('me/stats', 'GET');
+      if (!isCurrent()) return false;
       const cloudBest = st.bestByLevel || {};
+      const cloudCompleted = Array.isArray(st.completedLevels) ? st.completedLevels : Object.keys(cloudBest);
+      const nextCompleted = new Set(cloudCompleted.map(Number).filter(lv => Number.isInteger(lv) && lv >= 1 && lv <= N));
+      const nextBest = {};
       Object.keys(cloudBest).forEach(k => {
-        const lv = +k;
-        if (!lv || lv < 1 || lv > N) return;
-        const cb = Math.max(1, Math.floor(cloudBest[k] | 0));
-        if (!completed.has(lv)) { completed.add(lv); statChanged = true; }
-        if (!best[lv] || cb < best[lv]) { best[lv] = cb; statChanged = true; }
+        const lv = +k, cb = Math.floor(Number(cloudBest[k]));
+        if (Number.isInteger(lv) && lv >= 1 && lv <= N && cb > 0 && cb <= 1e5) nextBest[lv] = cb;
       });
+      statChanged = completed.size !== nextCompleted.size || [...completed].some(lv => !nextCompleted.has(lv))
+        || Object.keys(best).length !== Object.keys(nextBest).length || Object.keys(nextBest).some(k => best[k] !== nextBest[k]);
+      completed = nextCompleted;
+      best = nextBest;
       let maxC = 0; completed.forEach(v => { if (v > maxC) maxC = v; });
-      const nu = clamp(maxC + 1, 1, N);
+      const nu = clamp(Number.isInteger(st.unlocked) ? st.unlocked : maxC + 1, 1, N);
       if (nu !== unlocked) { unlocked = nu; statChanged = true; }
+      if (level > unlocked) { level = unlocked; statChanged = true; }
     } catch (e) { /* me/stats 失败不影响棋盘同步 */ }
+    if (!isCurrent()) return false;
     saved.boards = saved.boards || {};
     let changed = false;
     Object.keys(cloud).forEach(k => {
@@ -1875,7 +1890,7 @@
     });
     if (changed || statChanged) persist();
     if (statChanged) render();
-    return changed;
+    return changed || statChanged;
   }
 
   async function initAuth() {

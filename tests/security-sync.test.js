@@ -10,26 +10,125 @@ const section = (start, end) => js.slice(js.indexOf(start), js.indexOf(end, js.i
 const board = (value = 0, revision = 1) => ({ cells: Array(81).fill(value), notes: [], seconds: 10, revision, ts: 100, pending: true });
 const cloud = value => ({ cells: String(value).repeat(81), notes: {}, seconds: 10, revision: 1, updatedMs: 90 });
 
-function runtime(local, remote = {}, responder) {
+function runtime(local, remote = {}, responder, stats = { bestByLevel: {} }) {
   const calls = [];
+  const effects = { persist: 0, render: 0 };
   const context = vm.createContext({
     currentUser: { id: 12 }, saveKey: 'user-12', level: 1, N: 100,
     completed: new Set(), best: {}, unlocked: 1, saved: { boards: local },
     cellsToStr: cells => cells.join(''), strToCells: cells => cells.split('').map(Number),
     objToNotes: () => [], notesToObj: notes => Object.fromEntries(notes.map((n, i) => [i, n]).filter(([, n]) => n.length)),
     clamp: (v, min, max) => Math.max(min, Math.min(max, v)),
-    persist() {}, render() {}, say() {}, window: { confirm: () => false },
+    persist() { effects.persist++; }, render() { effects.render++; }, say() {}, window: { confirm: () => false },
     apiCall: async (route, method, payload) => {
       if (route === 'progress') return { progress: remote };
-      if (route === 'me/stats') return { bestByLevel: {} };
+      if (route === 'me/stats') return stats;
       calls.push({ route, payload });
       return responder ? responder(route, payload) : { revision: 2 };
     }
   });
   vm.runInContext(section('  const progressPushes', '  function queuePush()'), context);
-  vm.runInContext(section('  async function syncProgress()', '  async function initAuth()'), context);
-  return { context, calls, push: lv => context.pushSavedBoard(lv), sync: () => context.syncProgress() };
+  vm.runInContext(section('  // 云同步：', '  async function initAuth()'), context);
+  return { context, calls, effects, push: lv => context.pushSavedBoard(lv), sync: () => context.syncProgress() };
 }
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+test('切换账号后丢弃旧进度拉取，不继续请求或写入新账号', async () => {
+  const response = deferred(), routes = [];
+  const rt = runtime({});
+  rt.context.apiCall = route => { routes.push(route); return response.promise; };
+  const request = rt.sync();
+  const next = { boards: { 2: board(5) } };
+  rt.context.currentUser = { id: 27 }; rt.context.saveKey = 'user-27'; rt.context.saved = next;
+  response.resolve({ progress: { 1: cloud(7) } });
+  assert.equal(await request, false);
+  assert.deepEqual(routes, ['progress']);
+  assert.equal(rt.context.saved, next);
+  assert.equal(next.boards[1], undefined);
+  assert.deepEqual(rt.effects, { persist: 0, render: 0 });
+});
+
+test('等待统计时切换账号，旧请求成功或失败都不会污染新存档', async () => {
+  for (const fail of [false, true]) {
+    const response = deferred(), statsRequested = deferred();
+    const rt = runtime({});
+    rt.context.apiCall = async route => {
+      if (route === 'progress') return { progress: { 1: cloud(7) } };
+      statsRequested.resolve();
+      return response.promise;
+    };
+    const request = rt.sync();
+    await statsRequested.promise;
+    const next = { boards: {} };
+    rt.context.currentUser = { id: 27 }; rt.context.saveKey = 'user-27'; rt.context.saved = next;
+    if (fail) response.reject(new Error('offline'));
+    else response.resolve({ bestByLevel: { 1: 20 }, completedLevels: [1], unlocked: 2 });
+    assert.equal(await request, false);
+    assert.deepEqual(next.boards, {});
+    assert.equal(rt.context.completed.size, 0);
+    assert.deepEqual(rt.effects, { persist: 0, render: 0 });
+  }
+});
+
+test('退出并重新登录同一账号也会丢弃旧会话的拉取响应', async () => {
+  const response = deferred();
+  const rt = runtime({});
+  rt.context.apiCall = async () => response.promise;
+  const request = rt.sync();
+  rt.context.currentUser = { id: 12 }; rt.context.saved = { boards: {} };
+  response.resolve({ progress: { 1: cloud(7) } });
+  assert.equal(await request, false);
+  assert.deepEqual(rt.context.saved.boards, {});
+  assert.equal(rt.effects.persist, 0);
+});
+
+test('同一账号并发拉取只应用最新一轮同步', async () => {
+  const old = deferred();
+  const rt = runtime({});
+  let pulls = 0;
+  rt.context.apiCall = async route => route === 'progress'
+    ? (++pulls === 1 ? old.promise : { progress: { 1: { ...cloud(4), revision: 3 } } })
+    : { bestByLevel: {} };
+  const first = rt.sync();
+  await rt.sync();
+  old.resolve({ progress: { 1: cloud(7) } });
+  assert.equal(await first, false);
+  assert.equal(rt.context.saved.boards[1].cells[0], 4);
+  assert.equal(rt.context.saved.boards[1].revision, 3);
+});
+
+test('提示通关在新设备恢复完成和解锁，但不产生最佳成绩', async () => {
+  const rt = runtime({}, {}, undefined, { completedLevels: [1], unlocked: 2, bestByLevel: {} });
+  assert.equal(await rt.sync(), true);
+  assert.deepEqual([...rt.context.completed], [1]);
+  assert.equal(rt.context.unlocked, 2);
+  assert.equal(rt.context.best[1], undefined);
+});
+
+test('账号完成状态以服务器为准，不保留游客解锁或旧本地最佳', async () => {
+  const rt = runtime({}, {}, undefined, { completedLevels: [1], unlocked: 2, bestByLevel: { 1: 75 } });
+  rt.context.completed = new Set([1, 2]); rt.context.unlocked = 3; rt.context.level = 3;
+  rt.context.best = { 1: 1, 2: 2 };
+  await rt.sync();
+  assert.deepEqual([...rt.context.completed], [1]);
+  assert.equal(rt.context.unlocked, 2);
+  assert.equal(rt.context.level, 2);
+  assert.equal(rt.context.best[1], 75);
+  assert.equal(rt.context.best[2], undefined);
+});
+
+test('升级期间兼容旧版统计响应，普通最佳仍可恢复解锁', async () => {
+  const rt = runtime({}, {}, undefined, { bestByLevel: { 1: 30 } });
+  await rt.sync();
+  assert.deepEqual([...rt.context.completed], [1]);
+  assert.equal(rt.context.unlocked, 2);
+  assert.equal(rt.context.best[1], 30);
+});
 
 test('每日题面不返回答案，客户端只在服务端确认后完成', () => {
   const daily = read('api/handlers/daily.php');

@@ -160,7 +160,7 @@ function me_import() {
         if ($seconds < 0 || $seconds > 100000 || !is_array($notes)) fail('用时或笔记格式无效');
         $noteCount = 0;
         foreach ($notes as $k => $values) {
-            if (!preg_match('/^(?:[0-7][0-9]|80)$/', (string)$k) || !is_array($values)) fail('笔记格式无效');
+            if (!preg_match('/^(?:[0-9]|[1-7][0-9]|80)$/D', (string)$k) || !is_array($values)) fail('笔记格式无效');
             foreach ($values as $n) if (!is_numeric($n) || (int)$n < 1 || (int)$n > 9) fail('笔记值无效');
             $noteCount += count($values);
         }

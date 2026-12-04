@@ -1,6 +1,6 @@
 'use strict';
 // 数独·静心一刻 管理后台（阶段五）
-const API = 'https://sudoku.southerly.top/api/index.php';
+const API = '/api/index.php';
 const TOKEN_KEY = 'sudoku-admin-token';
 const USER_KEY = 'sudoku-admin-user';
 

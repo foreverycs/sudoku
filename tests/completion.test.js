@@ -74,3 +74,48 @@ test('撤销后可重做，新落子会清空重做栈', () => {
   assert.equal(ctx.redoStack.length, 0);
   assert.equal(ctx.history.length, 1);
 });
+
+function moveRuntime(overrides = {}) {
+  const context = vm.createContext({
+    board: Array(81).fill(0), given: Array(81).fill(false), solution: [],
+    notes: Array.from({ length: 81 }, () => new Set()), history: [], redoStack: [],
+    selected: 0, dailyReview: false, dailyMode: false, quickMode: false, currentUser: null,
+    playStart: 1, noteMode: false, errorCount: 0, challenge: false, seconds: 0,
+    saveGame() {}, render() {}, sfx() {}, say() {}, win() {}, settleDaily() {}, settleComplete() {}, ...overrides
+  });
+  vm.runInContext(extract('  function duplicate(', '  function erase()'), context);
+  return context;
+}
+
+test('普通和每日模式没有本地答案时，合法落子不误计冲突', () => {
+  for (const dailyMode of [false, true]) {
+    const ctx = moveRuntime({ dailyMode });
+    ctx.board[1] = solved[1];
+    ctx.enter(solved[0]);
+    assert.equal(ctx.errorCount, 0);
+  }
+});
+
+test('复盘只统计行列宫冲突，不将无即时冲突的数字视为答案错误', () => {
+  for (const neighbor of [1, 9, 10]) {
+    const ctx = moveRuntime();
+    ctx.board[neighbor] = 8;
+    ctx.enter(8);
+    assert.equal(ctx.errorCount, 1);
+  }
+  const ctx = moveRuntime({ quickMode: true, solution: solved.slice() });
+  ctx.enter(9);
+  assert.equal(ctx.errorCount, 0);
+});
+
+test('填满棋盘的最后一次冲突也计入复盘，笔记不计冲突', () => {
+  const ctx = moveRuntime({ board: solved.slice() });
+  ctx.board[0] = 0;
+  ctx.enter(solved[1]);
+  assert.equal(ctx.errorCount, 1);
+  const notes = moveRuntime({ noteMode: true });
+  notes.board[1] = 8;
+  notes.enter(8);
+  assert.equal(notes.errorCount, 0);
+  assert.equal(notes.notes[0].has(8), true);
+});

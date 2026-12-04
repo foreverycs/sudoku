@@ -169,7 +169,7 @@ test('redo stack is cleared on new moves and restores snapshots', () => {
 test('completion modal shows review stats and update banner prompts reload', () => {
   assert.match(html, /id="modal-review"/);
   assert.match(js, /function reviewLine\(t\)/);
-  assert.match(js, /提示 ' \+ hintCount \+ ' 次 · 错误 ' \+ errorCount/);
+  assert.match(js, /提示 ' \+ hintCount \+ ' 次 · 冲突 ' \+ errorCount/);
   assert.match(js, /function showUpdateBanner\(reg\)/);
   assert.match(js, /有新版本，点击刷新/);
   assert.match(read('sw.js'), /SKIP_WAITING/);
