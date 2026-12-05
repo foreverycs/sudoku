@@ -6,46 +6,77 @@ const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '..', 'sudoku.js'), 'utf8');
 
-function runtime() {
-  const events = {};
-  let closed = 0;
-  const backdrop = { addEventListener: (name, fn) => { events[name] = fn; } };
-  const ctx = vm.createContext({ $: () => backdrop, closeAuth: () => closed++ });
-  vm.runInContext(source.slice(source.indexOf('  function bindAuthBackdrop()'), source.indexOf('  function bindAuth()')), ctx);
-  ctx.bindAuthBackdrop();
-  const down = (target, extra = {}) => events.pointerdown({ target, button: 0, isPrimary: true, ...extra });
-  const up = target => events.pointerup({ target });
-  const click = target => events.click({ target });
-  return { backdrop, events, down, up, click, closed: () => closed };
+function runtime(fail = false) {
+  const elements = new Map(), keys = {};
+  const element = id => {
+    if (!elements.has(id)) {
+      const classes = new Set(['show']);
+      elements.set(id, {
+        value: '测试内容', style: {}, events: {},
+        classList: { contains: name => classes.has(name), remove: name => classes.delete(name) },
+        addEventListener(name, fn) { this.events[name] = fn; },
+      });
+    }
+    return elements.get(id);
+  };
+  const noop = () => {};
+  const ctx = vm.createContext({
+    $: element, document: { addEventListener: (name, fn) => { keys[name] = fn; } },
+    openAuth: noop, switchAuthTab: noop, openProfile: noop,
+    apiCall: async () => { if (fail) throw new Error('认证失败'); return { token: '测试令牌', user: { username: '测试用户' } }; },
+    tokenSet: noop, activateUserStorage: noop, updateUserUI: noop, renderLevelCard: noop,
+    loadAchievements: noop, loadLeaderboard: noop, loadDailyCard: noop, say: noop,
+    syncProgress: async () => false, dailyMode: false, quickMode: false, timerId: null,
+  });
+  vm.runInContext(source.slice(source.indexOf('  function closeAuth()'), source.indexOf('  // 云同步：')), ctx);
+  vm.runInContext(source.slice(source.indexOf('  function bindAuth()'), source.indexOf('\n  bindAuth();')), ctx);
+  ctx.bindAuth();
+  const emit = (el, name, event = {}) => {
+    el.events[name]?.({ target: el, ...event });
+    el['on' + name]?.({ target: el, ...event });
+  };
+  const submit = async form => {
+    const button = {};
+    await element(form).events.submit({ preventDefault: noop, target: { querySelector: () => button } });
+    assert.equal(button.disabled, false);
+  };
+  return { element, emit, keys, submit, visible: () => element('auth-overlay').classList.contains('show') };
 }
 
-test('密码框内开始拖选、遮罩松开时不关闭登录框，下一次正常点遮罩仍可关闭', () => {
-  const rt = runtime();
-  rt.down({ id: 'login-password' });
-  rt.up(rt.backdrop);
-  rt.click(rt.backdrop);
-  assert.equal(rt.closed(), 0);
-  rt.down(rt.backdrop);
-  rt.up(rt.backdrop);
-  rt.click(rt.backdrop);
-  assert.equal(rt.closed(), 1);
+test('空白处点击、密码拖选出框、遮罩拖入和触控都保持认证窗口打开', () => {
+  const rt = runtime(), overlay = rt.element('auth-overlay'), input = rt.element('login-password');
+  for (const [start, end, extra] of [[overlay, overlay, {}], [input, overlay, {}], [overlay, input, {}], [overlay, overlay, { pointerType: 'touch' }]]) {
+    rt.emit(overlay, 'pointerdown', { target: start, button: 0, isPrimary: true, ...extra });
+    rt.emit(overlay, 'pointerup', { target: end, ...extra });
+    rt.emit(overlay, 'click');
+    assert.equal(rt.visible(), true);
+  }
 });
 
-test('遮罩开始、弹窗内结束以及弹窗内点击均不关闭，取消的指针操作不残留状态', () => {
-  const rt = runtime(), input = {};
-  rt.down(rt.backdrop); rt.up(input); rt.click(rt.backdrop);
-  rt.down(input); rt.up(input); rt.click(input);
-  rt.down(rt.backdrop); rt.events.pointercancel(); rt.click(rt.backdrop);
-  assert.equal(rt.closed(), 0);
-  rt.down(rt.backdrop); rt.up(rt.backdrop); rt.click(rt.backdrop); rt.click(rt.backdrop);
-  assert.equal(rt.closed(), 1);
+test('右上角 X 和 Esc 关闭认证窗口，其他按键不关闭', () => {
+  const rt = runtime();
+  rt.keys.keydown({ key: 'Enter' });
+  assert.equal(rt.visible(), true);
+  rt.emit(rt.element('auth-close'), 'click');
+  assert.equal(rt.visible(), false);
+  const escape = runtime();
+  escape.keys.keydown({ key: 'Escape' });
+  assert.equal(escape.visible(), false);
 });
 
-test('右键和非主指针不会触发遮罩关闭，触控主指针可正常关闭', () => {
-  const rt = runtime();
-  rt.down(rt.backdrop, { button: 2 }); rt.up(rt.backdrop); rt.click(rt.backdrop);
-  rt.down(rt.backdrop, { isPrimary: false }); rt.up(rt.backdrop); rt.click(rt.backdrop);
-  assert.equal(rt.closed(), 0);
-  rt.down(rt.backdrop, { pointerType: 'touch' }); rt.up(rt.backdrop); rt.click(rt.backdrop);
-  assert.equal(rt.closed(), 1);
+test('登录和注册认证成功后关闭窗口', async () => {
+  for (const form of ['login-form', 'register-form']) {
+    const rt = runtime();
+    await rt.submit(form);
+    assert.equal(rt.visible(), false);
+  }
+});
+
+test('登录和注册认证失败后保留窗口与错误提示', async () => {
+  for (const [form, message] of [['login-form', 'login-msg'], ['register-form', 'reg-msg']]) {
+    const rt = runtime(true);
+    await rt.submit(form);
+    assert.equal(rt.visible(), true);
+    assert.equal(rt.element(message).textContent, '认证失败');
+  }
 });

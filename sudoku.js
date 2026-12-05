@@ -2052,31 +2052,12 @@
     }
   }
 
-  function bindAuthBackdrop() {
-    const backdrop = $('auth-overlay');
-    let startedOnBackdrop = false;
-    backdrop.addEventListener('pointerdown', e => {
-      startedOnBackdrop = e.target === backdrop && e.button === 0 && e.isPrimary !== false;
-    });
-    backdrop.addEventListener('pointerup', e => {
-      startedOnBackdrop = startedOnBackdrop && e.target === backdrop;
-    });
-    backdrop.addEventListener('pointercancel', () => { startedOnBackdrop = false; });
-    backdrop.addEventListener('click', e => {
-      // 拖选输入框文本后在遮罩松开，也可能产生以遮罩为目标的 click。
-      const shouldClose = startedOnBackdrop && e.target === backdrop;
-      startedOnBackdrop = false;
-      if (shouldClose) closeAuth();
-    });
-  }
-
   function bindAuth() {
     $('login-btn').onclick = () => openAuth('login');
     $('guest-login').onclick = () => openAuth('login');
     $('tab-login').onclick = () => switchAuthTab('login');
     $('tab-register').onclick = () => switchAuthTab('register');
     $('auth-close').onclick = closeAuth;
-    bindAuthBackdrop();
 
     $('login-form').addEventListener('submit', async e => {
       e.preventDefault();
