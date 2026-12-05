@@ -111,27 +111,19 @@ main{display:grid;grid-template-columns:230px minmax(330px,540px) 1fr;gap:40px;a
 .level-label{font-size:12px;color:var(--green);background:var(--pale);padding:7px 11px;border-radius:20px}
 
 /* ===== 棋盘 ===== */
-.board{display:grid;grid-template-columns:repeat(var(--size,9),minmax(0,1fr));grid-template-rows:repeat(var(--size,9),minmax(0,1fr));border:2px solid var(--board-border);border-radius:5px;overflow:hidden;background:var(--card);aspect-ratio:1;width:100%;max-width:520px;margin-inline:auto;touch-action:manipulation}
+.board{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));grid-template-rows:repeat(9,minmax(0,1fr));border:2px solid var(--board-border);border-radius:5px;overflow:hidden;background:var(--card);aspect-ratio:1;width:100%;max-width:520px;margin-inline:auto;touch-action:manipulation}
 .cell{border:0;border-right:1px solid var(--cell-border);border-bottom:1px solid var(--cell-border);border-radius:0;background:var(--card);min-width:0;position:relative;display:grid;place-items:center;font:650 clamp(16px,3.3vw,25px)/1 inherit;color:var(--input-ink);cursor:pointer;padding:0}
-.cell.box-right{border-right:2px solid var(--cell-strong)}
-.cell.box-bottom{border-bottom:2px solid var(--cell-strong)}
-.cell.edge-right{border-right:0}
-.cell.edge-bottom{border-bottom:0}
-.board[data-size="4"] .cell{font-size:clamp(24px,6vw,40px)}
-.board[data-size="6"] .cell{font-size:clamp(20px,4.5vw,32px)}
-.mode-picker{display:flex;gap:6px;padding:5px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
-.mode-picker button{flex:1;border:0;border-radius:8px;padding:10px 4px;background:transparent;color:var(--muted);font:600 13px inherit;cursor:pointer}
-.mode-picker button span{margin-left:4px;font-size:12px}
-.mode-picker button.active{background:var(--pale);color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
-.mode-picker button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
-.mode-rules{font-size:11px;color:var(--muted);line-height:1.6;margin:9px 0 20px}
+.cell:nth-child(3n){border-right:2px solid var(--cell-strong)}
+.cell:nth-child(9n){border-right:0}
+.cell:nth-child(n+19):nth-child(-n+27),.cell:nth-child(n+46):nth-child(-n+54){border-bottom:2px solid var(--cell-strong)}
+.cell:nth-child(n+73){border-bottom:0}
 .cell.given{font-weight:650;color:var(--given)}
 .cell.selected{background:var(--sel-bg)!important}
 .cell.related{background:var(--rel-bg)}
 .cell.same{background:var(--same-bg)}
 .cell.conflict{color:var(--red);background:var(--conflict-bg)}
 .cell.error{color:var(--red)}
-.cell .notes{position:absolute;inset:2px;display:grid;grid-template-columns:repeat(var(--note-cols,3),1fr);grid-template-rows:repeat(var(--note-rows,3),1fr);font-size:9px;color:var(--notes);line-height:1;pointer-events:none}
+.cell .notes{position:absolute;inset:2px;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);font-size:9px;color:var(--notes);line-height:1;pointer-events:none}
 .cell .notes span{display:grid;place-items:center}
 
 /* ===== 控制栏 ===== */
@@ -171,7 +163,7 @@ main{display:grid;grid-template-columns:230px minmax(330px,540px) 1fr;gap:40px;a
 
 /* ===== 数字面板 ===== */
 .num-head{font-size:13px;font-weight:600;margin:20px 0 10px}
-.numbers{display:grid;grid-template-columns:repeat(var(--num-cols,5),minmax(0,1fr));gap:8px}
+.numbers{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
 .num{height:54px;background:var(--card);border:1px solid var(--line);border-radius:10px;color:var(--num-ink);font-size:18px;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
 .num-count{font-size:10px;line-height:1.2;color:var(--muted)}
 .num.exhausted{background:var(--pale)}
@@ -275,10 +267,11 @@ main{display:grid;grid-template-columns:230px minmax(330px,540px) 1fr;gap:40px;a
 .pf-history-row span{font-size:11px;color:var(--muted)}
 .pf-history-row .modal-btn{padding:6px 10px;flex:none}
 .pf-preview{max-width:380px}
-.pf-preview-grid{display:grid;grid-template-columns:repeat(var(--size,9),minmax(0,1fr));border:1px solid var(--line);margin:14px 0}
+.pf-preview-grid{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));border:1px solid var(--line);margin:14px 0}
 .pf-preview-cell{aspect-ratio:1;display:grid;place-items:center;border-right:1px solid var(--line);border-bottom:1px solid var(--line);font-size:14px;color:var(--ink)}
-.pf-preview-cell.box-right{border-right:2px solid var(--ink)}
-.pf-preview-cell.box-bottom{border-bottom:2px solid var(--ink)}
+.pf-preview-cell:nth-child(3n){border-right:2px solid var(--ink)}
+.pf-preview-cell:nth-child(9n){border-right:0}
+.pf-preview-cell:nth-child(n+19):nth-child(-n+27),.pf-preview-cell:nth-child(n+46):nth-child(-n+54){border-bottom:2px solid var(--ink)}
 .pf-preview-actions{display:flex;justify-content:flex-end;gap:8px}
 .pf-logout{margin-top:16px;width:100%}
 .pf-account{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:12px}
@@ -355,7 +348,7 @@ main{display:grid;grid-template-columns:230px minmax(330px,540px) 1fr;gap:40px;a
   .num{min-height:46px;font-size:19px;padding:0}
   .control{padding:11px 12px;min-height:44px}
   .controls{flex-wrap:wrap}
-  .numbers{grid-template-columns:repeat(var(--num-cols,5),minmax(0,1fr))}
+  .numbers{grid-template-columns:repeat(5,minmax(0,1fr))}
   .levels{grid-template-columns:repeat(8,minmax(0,1fr))}
   .ach-wall{grid-template-columns:repeat(3,1fr)}
   .heading h2{font-size:21px}

@@ -13,7 +13,7 @@ const cloud = value => ({ cells: String(value).repeat(81), notes: {}, seconds: 1
 function runtime(local, remote = {}, responder, stats = { bestByLevel: {} }) {
   const calls = [];
   const effects = { persist: 0, render: 0 };
-  const context = vm.createContext({ SIZE: 9, BH: 3, BW: 3, CELLS: 81, modeEpoch: 0, modeSize: 9,
+  const context = vm.createContext({
     currentUser: { id: 12 }, saveKey: 'user-12', level: 1, N: 100,
     completed: new Set(), best: {}, unlocked: 1, saved: { boards: local },
     navigator: { onLine: true }, quickMode: false, dailyMode: false,
@@ -276,7 +276,7 @@ test('确认冲突后使用新 revision 上传，保留本地擦除而非补回�
 function dailyRuntime(responder) {
   let wins = 0;
   const messages = [];
-  const context = vm.createContext({ SIZE: 9, BH: 3, BW: 3, CELLS: 81, modeEpoch: 0, modeSize: 9,
+  const context = vm.createContext({
     dailyReview: false, dailyMode: true, dailySavedDate: '2026-11-21', saveKey: 'user-12',
     board: Array(81).fill(1), seconds: 10, dailyAttemptKey: 'attempt', dailyAttemptStartP: null,
     dailyData: {}, currentUser: { id: 12 }, shareCtx: null, playAcc: 10000, playStart: 1,

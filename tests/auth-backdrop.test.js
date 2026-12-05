@@ -20,7 +20,7 @@ function runtime(fail = false) {
     return elements.get(id);
   };
   const noop = () => {};
-  const ctx = vm.createContext({ SIZE: 9, BH: 3, BW: 3, CELLS: 81, modeEpoch: 0, modeSize: 9,
+  const ctx = vm.createContext({
     $: element, document: { addEventListener: (name, fn) => { keys[name] = fn; } },
     openAuth: noop, switchAuthTab: noop, openProfile: noop,
     apiCall: async () => { if (fail) throw new Error('认证失败'); return { token: '测试令牌', user: { username: '测试用户' } }; },

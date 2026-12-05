@@ -146,7 +146,7 @@ function me_import() {
     $c = current_user();
     $b = body();
     if (!isset($b['version']) || (int)$b['version'] < 1 || (int)$b['version'] > 2) fail('备份版本不支持');
-    if (!isset($b['progress']) || !is_array($b['progress']) || count($b['progress']) > 300) fail('关卡进度格式无效');
+    if (!isset($b['progress']) || !is_array($b['progress']) || count($b['progress']) > 100) fail('关卡进度格式无效');
     $progress = array();
     foreach ($b['progress'] as $row) {
         if (!is_array($row)) fail('关卡进度格式无效');
@@ -155,10 +155,16 @@ function me_import() {
         $seconds = isset($row['seconds']) ? (int)$row['seconds'] : -1;
         $notes = isset($row['notes']) ? $row['notes'] : array();
         if (is_string($notes)) $notes = json_decode($notes, true);
-        if (!sudoku_mode($level) || isset($progress[$level])) fail('关卡编号无效或重复');
-        if (!sudoku_cells_valid($cells, $level)) fail('棋盘数据格式无效');
+        if ($level < 1 || $level > 100 || isset($progress[$level])) fail('关卡编号无效或重复');
+        if (strlen($cells) !== 81 || !preg_match('/^[0-9]{81}$/', $cells)) fail('棋盘数据格式无效');
         if ($seconds < 0 || $seconds > 100000 || !is_array($notes)) fail('用时或笔记格式无效');
-        if (!sudoku_notes_valid($notes, $level)) fail('笔记格式或范围无效');
+        $noteCount = 0;
+        foreach ($notes as $k => $values) {
+            if (!preg_match('/^(?:[0-9]|[1-7][0-9]|80)$/D', (string)$k) || !is_array($values)) fail('笔记格式无效');
+            foreach ($values as $n) if (!is_numeric($n) || (int)$n < 1 || (int)$n > 9) fail('笔记值无效');
+            $noteCount += count($values);
+        }
+        if ($noteCount > 500) fail('笔记过多');
         $progress[$level] = array($cells, json_encode($notes), $seconds);
     }
 
@@ -225,7 +231,7 @@ function profile_get() {
     $pdo = db();
     $user = user_pub($uid);
     if (!$user) fail('用户不存在', 404);
-    $stats = user_stats($uid, sudoku_request_offset());
+    $stats = user_stats($uid);
 
     // 最近完成记录（前 10 条）
     $st = $pdo->prepare('SELECT level, seconds, is_record, played_at FROM game_records WHERE user_id = ? ORDER BY id DESC LIMIT 10');

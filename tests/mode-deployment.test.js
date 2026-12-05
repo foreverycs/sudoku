@@ -12,7 +12,7 @@ const section = (start, end) => js.slice(js.indexOf(start), js.indexOf(end, js.i
 test('从每日历史回顾直接开始快速对局会退出只读模式并允许输入', () => {
   const classes = new Set(['daily-review-mode']), messages = [];
   const element = { style: {}, classList: { remove() {} } };
-  const ctx = vm.createContext({ SIZE: 9, BH: 3, BW: 3, CELLS: 81, modeEpoch: 0, modeSize: 9,
+  const ctx = vm.createContext({
     dailyReview: true, dailyMode: true, dailyData: {}, dailyDone: true, dailySavedDate: '', quickMode: false,
     dailyAttemptKey: 'old', dailyAttemptStartP: Promise.resolve('old'),
     board: [], solution: [], given: [], notes: [], history: [], redoStack: [], selected: -1, noteMode: false,
@@ -45,7 +45,7 @@ test('后台请求始终使用当前站点，不把凭证发送到硬编码生�
   const handler = admin.slice(admin.indexOf('async function api('), admin.indexOf('// ===== 登录'));
   for (const origin of ['http://localhost:8080', 'https://staging.example']) {
     const calls = [];
-    const ctx = vm.createContext({ SIZE: 9, BH: 3, BW: 3, CELLS: 81, modeEpoch: 0, modeSize: 9,
+    const ctx = vm.createContext({
       fetch: async (url, opts) => {
         calls.push({ url: new URL(url, origin + '/admin/'), opts });
         return { json: async () => ({ ok: true, data: {} }) };

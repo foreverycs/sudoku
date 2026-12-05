@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.join(__dirname, '..', 'sudoku.js'), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
 function moves(autoNotes = true) {
-  const ctx = vm.createContext({ SIZE: 9, BH: 3, BW: 3, CELLS: 81, modeEpoch: 0, modeSize: 9,
+  const ctx = vm.createContext({
     board: Array(81).fill(0), given: Array(81).fill(false), notes: Array.from({ length: 81 }, () => new Set([3, 5])),
     selected: 0, autoNotes, dailyReview: false, currentUser: null, noteMode: false, playStart: 1,
     history: [], redoStack: [], errorCount: 0, challenge: false,
@@ -85,8 +85,8 @@ test('服务端提示按响应目标清理笔记，撤销不取消提示使用�
 
 test('数字面板按九个计数，零剩余仍可用于纠错，超量不显示负数', () => {
   const elements = [];
-  const ctx = vm.createContext({ SIZE: 9, BH: 3, BW: 3, CELLS: 81, modeEpoch: 0, modeSize: 9, board: Array(81).fill(0), dailyReview: false, numEls: [], enter() {},
-    $: () => ({ style: { setProperty() {} }, innerHTML: '', append: el => elements.push(el) }),
+  const ctx = vm.createContext({ board: Array(81).fill(0), dailyReview: false, numEls: [], enter() {},
+    $: () => ({ innerHTML: '', append: el => elements.push(el) }),
     document: { createElement: () => ({ children: [], attrs: {}, classList: { toggle() {} },
       append(...children) { this.children.push(...children); },
       querySelector() { return this.children[1]; }, setAttribute(k, v) { this.attrs[k] = v; } }) }
@@ -107,7 +107,7 @@ test('数字面板按九个计数，零剩余仍可用于纠错，超量不显�
 test('输入框、可编辑区域和弹窗隔离数字、擦除与撤销，游戏区保留快捷键', () => {
   let handler, modal = false;
   const calls = [];
-  const ctx = vm.createContext({ SIZE: 9, BH: 3, BW: 3, CELLS: 81, modeEpoch: 0, modeSize: 9,
+  const ctx = vm.createContext({
     document: { querySelector: () => modal, addEventListener: (_, fn) => { handler = fn; } },
     overlay: { classList: { contains: () => false } }, selected: 0,
     enter: d => calls.push(d), erase: () => calls.push('erase'), undoMove: () => calls.push('undo'), redoMove() {}, render() {}
@@ -129,7 +129,7 @@ test('输入框、可编辑区域和弹窗隔离数字、擦除与撤销，游�
 function syncing() {
   const els = {};
   let responder = async () => ({ revision: 2 });
-  const ctx = vm.createContext({ SIZE: 9, BH: 3, BW: 3, CELLS: 81, modeEpoch: 0, modeSize: 9,
+  const ctx = vm.createContext({
     currentUser: { id: 1 }, saveKey: 'user-1', saved: { boards: {} },
     quickMode: false, dailyMode: false, navigator: { onLine: true }, gameGeneration: 1,
     $: id => els[id] ||= { dataset: {}, textContent: '' },
@@ -141,22 +141,6 @@ function syncing() {
   const status = () => { ctx.renderSyncStatus(); return els['sync-panel'].dataset.state; };
   return { ctx, els, dirty, status, respond: fn => { responder = fn; } };
 }
-
-test('切换模式后又切回来，旧上传响应仍不得覆盖新读取的棋盘版本', async () => {
-  const rt = syncing();
-  rt.ctx.saved.boards[1] = rt.dirty();
-  let resolve;
-  rt.respond(() => new Promise(done => { resolve = done; }));
-  const upload = rt.ctx.pushSavedBoard(1);
-  rt.ctx.modeEpoch += 2;
-  const replacement = rt.dirty();
-  replacement.revision = 8;
-  rt.ctx.saved = { boards: { 1: replacement } };
-  resolve({ revision: 2 });
-  await upload;
-  assert.equal(replacement.revision, 8);
-  assert.equal(replacement.pending, true);
-});
 
 test('上传失败可见且保留本地存档，手动重试成功后显示已同步', async () => {
   const rt = syncing();
@@ -215,7 +199,7 @@ test('离线重试不发送请求，旧账号失败响应不污染新账号状�
 test('智能笔记和音效偏好互相保留，游客不写游戏进度', () => {
   let settings = { soundOn: false, autoNotes: true };
   const storage = { settings: { read: () => settings, write: value => { settings = value; } } };
-  const ctx = vm.createContext({ SIZE: 9, BH: 3, BW: 3, CELLS: 81, modeEpoch: 0, modeSize: 9, storage, autoNotes: true, $: () => button, say() {} });
+  const ctx = vm.createContext({ storage, autoNotes: true, $: () => button, say() {} });
   const button = {};
   vm.runInContext(section("  $('auto-notes').checked", "  $('hint').onclick"), ctx);
   button.onchange({ target: { checked: false } });

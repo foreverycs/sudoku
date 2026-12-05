@@ -21,16 +21,16 @@
       try { storage.setItem(key, JSON.stringify(value)); return true; } catch (e) { return false; }
     }
 
-    function userKey(userId, size) {
-      return 'quiet-sudoku-user-' + String(userId) + (size === 4 || size === 6 ? '-mode-' + size : '');
+    function userKey(userId) {
+      return 'quiet-sudoku-user-' + String(userId);
     }
 
     function dailyKey(progressKey) {
       return 'quiet-sudoku-daily-' + (progressKey === GUEST_KEY ? 'guest' : progressKey);
     }
 
-    function activate(userId, size) {
-      const key = userId ? userKey(userId, size) : GUEST_KEY;
+    function activate(userId) {
+      const key = userId ? userKey(userId) : GUEST_KEY;
       return { key: key, data: readKey(key) };
     }
 

@@ -10,9 +10,9 @@
 <meta name="apple-mobile-web-app-title" content="数独">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<script src="sudoku-storage.js?v=4"></script>
+<script src="sudoku-storage.js?v=5"></script>
 <title>数独 · 静心一刻</title>
-  <link rel="stylesheet" href="sudoku.css?v=42">
+  <link rel="stylesheet" href="sudoku.css?v=43">
 </head>
 <body>
 <div class="shell">
@@ -48,12 +48,6 @@
   </div>
 </aside>
 <section class="board-wrap">
-  <div class="mode-picker" role="group" aria-label="棋盘模式">
-    <button type="button" data-mode-size="4" aria-pressed="false">简单 <span>4×4</span></button>
-    <button type="button" data-mode-size="6" aria-pressed="false">普通 <span>6×6</span></button>
-    <button type="button" data-mode-size="9" class="active" aria-pressed="true">经典 <span>9×9</span></button>
-  </div>
-  <p class="mode-rules" id="mode-rules">数字 1～9，每行、每列和每个 3×3 宫内不重复</p>
   <div class="heading"><div><div class="eyebrow">SUDOKU · <span id="level-top">01</span> / 100</div><h2 id="title">晨间练习</h2></div><span class="level-label" id="difficulty">入门</span></div>
   <div class="board" id="board" role="grid" aria-label="数独棋盘"></div>
   <h3 class="num-head">选择数字</h3>
@@ -70,7 +64,7 @@
 <aside class="side">
   <div class="daily-card" id="daily-card">
     <div class="daily-head">
-      <div><div class="daily-title">📅 今日挑战 · 9×9</div><div class="daily-date" id="daily-date"></div></div>
+      <div><div class="daily-title">📅 今日挑战</div><div class="daily-date" id="daily-date"></div></div>
       <span class="daily-badge" id="daily-badge">未完成</span>
     </div>
     <div class="daily-streak" id="daily-streak">连胜 0 天</div>
@@ -154,7 +148,6 @@
       <span class="pf-level" id="pf-level">Lv.1</span>
     </div>
     <div class="pf-exp"><div class="pf-exp-bar"><i id="pf-exp-fill"></i></div><span id="pf-exp-text">0/100</span></div>
-    <p class="mode-rules" id="pf-mode-label">经典 9×9</p>
     <div class="pf-stats">
       <div><b id="pf-completed">0</b><span>完成关卡</span></div>
       <div><b id="pf-total">00:00</b><span>总用时</span></div>
@@ -290,8 +283,6 @@
 </div>
 <div class="toasts" id="toasts"></div>
 <script src="sudoku-data.js?v=18"></script>
-<script src="sudoku-modes.js?v=1"></script>
-<script src="sudoku-mode-data.js?v=1"></script>
-<script src="sudoku.js?v=56"></script>
+<script src="sudoku.js?v=57"></script>
 </body>
 </html>
