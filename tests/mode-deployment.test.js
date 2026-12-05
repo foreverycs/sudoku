@@ -17,7 +17,7 @@ test('从每日历史回顾直接开始快速对局会退出只读模式并允�
     dailyAttemptKey: 'old', dailyAttemptStartP: Promise.resolve('old'),
     board: [], solution: [], given: [], notes: [], history: [], redoStack: [], selected: -1, noteMode: false,
     seconds: 0, playAcc: 0, playStart: 0, timerId: null, hintCount: 0, errorCount: 0,
-    currentUser: null, challenge: false,
+    currentUser: null, challenge: false, autoNotes: true,
     makePuzzle: () => ({ cells: Array(81).fill(0), solution: Array(81).fill(1) }),
     resetGameAttempt() {}, $: () => element, render() {}, updateTimer() {}, clearInterval() {},
     document: { body: { classList: { remove: name => classes.delete(name) } }, querySelector: () => null },

@@ -16,6 +16,8 @@ function runtime(local, remote = {}, responder, stats = { bestByLevel: {} }) {
   const context = vm.createContext({
     currentUser: { id: 12 }, saveKey: 'user-12', level: 1, N: 100,
     completed: new Set(), best: {}, unlocked: 1, saved: { boards: local },
+    navigator: { onLine: true }, quickMode: false, dailyMode: false,
+    $: () => ({ dataset: {}, textContent: '' }),
     cellsToStr: cells => cells.join(''), strToCells: cells => cells.split('').map(Number),
     objToNotes: () => [], notesToObj: notes => Object.fromEntries(notes.map((n, i) => [i, n]).filter(([, n]) => n.length)),
     clamp: (v, min, max) => Math.max(min, Math.min(max, v)),
@@ -27,7 +29,7 @@ function runtime(local, remote = {}, responder, stats = { bestByLevel: {} }) {
       return responder ? responder(route, payload) : { revision: 2 };
     }
   });
-  vm.runInContext(section('  const progressPushes', '  function queuePush()'), context);
+  vm.runInContext(section('  let syncState =', '  function queuePush()'), context);
   vm.runInContext(section('  // 云同步：', '  async function initAuth()'), context);
   return { context, calls, effects, push: lv => context.pushSavedBoard(lv), sync: () => context.syncProgress() };
 }

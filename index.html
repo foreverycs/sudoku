@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <script src="sudoku-storage.js?v=3"></script>
 <title>数独 · 静心一刻</title>
-  <link rel="stylesheet" href="sudoku.css?v=40">
+  <link rel="stylesheet" href="sudoku.css?v=41">
 </head>
 <body>
 <div class="shell">
@@ -54,6 +54,11 @@
   <div class="numbers" id="numbers"></div>
   <p class="number-hint">也可以使用键盘输入数字，方向键移动格子。</p>
   <div class="controls"><button class="control" id="restart">↻ 重新开始</button><button class="control" id="undo">↶ 撤销</button><button class="control" id="redo">↷ 重做</button><button class="control" id="notes">✎ 笔记</button><button class="control" id="erase">⌫ 擦除</button><button class="control" id="hint">✦ 提示</button></div>
+  <label class="auto-notes-option"><input type="checkbox" id="auto-notes" checked> 智能笔记：填数时清理关联候选</label>
+  <div class="sync-panel" id="sync-panel" data-state="guest">
+    <span id="sync-status" role="status" aria-live="polite">游客试玩，进度仅保留在本页</span>
+    <button id="sync-retry" type="button" hidden>重试同步</button>
+  </div>
   <div class="message" id="message"></div>
 </section>
 <aside class="side">
@@ -278,6 +283,6 @@
 </div>
 <div class="toasts" id="toasts"></div>
 <script src="sudoku-data.js?v=18"></script>
-<script src="sudoku.js?v=51"></script>
+<script src="sudoku.js?v=53"></script>
 </body>
 </html>

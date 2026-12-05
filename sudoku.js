@@ -24,7 +24,7 @@
   let saveKey = storage.guestKey;
   const store = {
     read(key) { return key === 'soundOn' ? storage.settings.read() : storage.read(saveKey); },
-    write(d, key) { return key === 'soundOn' ? storage.settings.write({ soundOn: d }) : storage.write(d, saveKey); }
+    write(d, key) { return key === 'soundOn' ? storage.settings.write({ ...storage.settings.read(), soundOn: d }) : storage.write(d, saveKey); }
   };
   let saved = store.read();
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -37,6 +37,7 @@
   let board = [], given = [], notes = [], selected = -1, noteMode = false, history = [], redoStack = [], seconds = 0, timerId = null, sayTimer = null, playAcc = 0, playStart = 0;
   let hintCount = 0, errorCount = 0;
   let solution = [];
+  let autoNotes = storage.settings.read().autoNotes !== false;
 
   // ===== 每日挑战（dailyMode 复用棋盘，不写 saved.boards / 不占 completed） =====
   const DAILY_KEY = 'quiet-sudoku-daily';
@@ -268,6 +269,7 @@
     renderLevels();
     renderLeaderStats();
     renderChapters();
+    renderSyncStatus();
   }
 
   function renderLeaderStats() {
@@ -354,14 +356,21 @@
       numEls = [];
       for (let d = 1; d <= 9; d++) {
         const btn = document.createElement('button');
-        btn.className = 'num'; btn.textContent = d;
+        btn.className = 'num';
+        const digit = document.createElement('span'); digit.textContent = d;
+        const count = document.createElement('small'); count.className = 'num-count';
+        btn.append(digit, count);
         btn.onclick = () => enter(d);
         nums.append(btn);
         numEls[d] = btn;
       }
     }
     for (let d = 1; d <= 9; d++) {
-      numEls[d].disabled = 81 - board.filter(x => x === d).length === 0;
+      const remaining = Math.max(0, 9 - board.filter(x => x === d).length);
+      numEls[d].querySelector('.num-count').textContent = '余 ' + remaining;
+      numEls[d].setAttribute('aria-label', '数字 ' + d + '，剩余 ' + remaining + ' 个');
+      numEls[d].classList.toggle('exhausted', remaining === 0);
+      numEls[d].disabled = dailyReview;
     }
   }
 
@@ -397,6 +406,7 @@
       sfx('note');
     } else {
       board[selected] = d; notes[selected].clear();
+      cleanPeerNotes(selected, d);
       const conflict = duplicate(selected, d);
       if (conflict) errorCount++;
       if (checkComplete()) { saveGame(); render(); return; }
@@ -405,6 +415,15 @@
       say(challenge ? '已填入 ' + d : '还剩 ' + left + ' 格');
     }
     saveGame(); render();
+  }
+
+  function cleanPeerNotes(cell, digit) {
+    if (!autoNotes) return;
+    const row = Math.floor(cell / 9), col = cell % 9;
+    for (let i = 0; i < 81; i++) {
+      const r = Math.floor(i / 9), c = i % 9;
+      if (!board[i] && (r === row || c === col || (Math.floor(r / 3) === Math.floor(row / 3) && Math.floor(c / 3) === Math.floor(col / 3)))) notes[i].delete(digit);
+    }
   }
 
   function erase() {
@@ -516,11 +535,20 @@
   };
   $('erase').onclick = erase;
   $('notes').onclick = () => { noteMode = !noteMode; $('notes').classList.toggle('active', noteMode); say(noteMode ? '笔记模式已开启' : '笔记模式已关闭'); };
+  $('auto-notes').checked = autoNotes;
+  $('auto-notes').onchange = e => {
+    autoNotes = e.target.checked;
+    storage.settings.write({ ...storage.settings.read(), autoNotes });
+    say(autoNotes ? '智能笔记已开启：填数时清理关联候选' : '智能笔记已关闭');
+  };
   $('hint').onclick = async () => {
+    if (dailyReview) return;
     if (dailyMode) { say('每日挑战不提供答案提示，请依据行、列和宫自行推理'); return; }
     if (selected < 0 || given[selected]) { say('先选中一个空格'); return; }
     if (quickMode) {
+      history.push(snapshot());
       board[selected] = solution[selected]; notes[selected].clear();
+      cleanPeerNotes(selected, board[selected]);
       hintCount++; redoStack = [];
       sfx('hint'); saveGame(); render(); if (!checkComplete()) say('已填入一个正确数字'); return;
     }
@@ -532,7 +560,9 @@
       const d = await apiCall('game/hint', 'POST', { level: hintLevel, attempt_key: key, cell });
       if (generation !== gameGeneration || owner !== currentUser) return;
       if (board[cell] !== original) { say('提示已使用，但该格已修改，本局不计入排行榜'); return; }
+      history.push(snapshot());
       board[cell] = d.value; notes[cell].clear();
+      cleanPeerNotes(cell, d.value);
       hintCount++; redoStack = [];
       sfx('hint'); saveGame(); render(); if (!checkComplete()) say('已填入一个正确数字，本局不计入排行榜');
     } catch (e) { if (generation === gameGeneration && owner === currentUser) say('提示失败：' + (e.message || '请检查网络')); }
@@ -553,12 +583,22 @@
   $('modal-replay').onclick = () => { overlay.classList.remove('show'); if (quickMode) { loadLevel(level); return; } if (dailyMode) { loadLevel(level); return; } if (saved.boards) delete saved.boards[level]; loadLevel(level); };
   overlay.addEventListener('click', e => { if (e.target === overlay) overlay.classList.remove('show'); });
 
+  // 输入控件与所有弹窗独立处理键盘，避免输入账号信息时修改棋盘。
+  function gameKeyBlocked(e) {
+    const target = e.target;
+    return !!((target && (target.isContentEditable || (typeof target.closest === 'function' && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))))
+      || document.querySelector('.overlay.show, .auth-overlay.show'));
+  }
+
   // 键盘
   document.addEventListener('keydown', e => {
     if (overlay.classList.contains('show')) { if (e.key === 'Escape') overlay.classList.remove('show'); return; }
+    if (gameKeyBlocked(e) || e.isComposing || e.defaultPrevented) return;
+    if (e.altKey) return;
     if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redoMove(); return; }
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); redoMove(); return; }
     if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); undoMove(); return; }
+    if (e.ctrlKey || e.metaKey) return;
     if (e.key >= '1' && e.key <= '9') { enter(+e.key); return; }
     if (e.key === 'Backspace' || e.key === 'Delete') { erase(); return; }
     if (selected >= 0 && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
@@ -1155,21 +1195,89 @@
     finally { if (levelSubmitting === generation) levelSubmitting = null; }
   }
 
+  let syncState = { owner: null, key: '', error: false, failed: new Set(), lastSynced: 0, loading: false, retrying: false };
+  let syncSessionId = 0;
+  function syncStateForUser() {
+    if (syncState.owner !== currentUser || syncState.key !== saveKey) {
+      syncSessionId++;
+      syncState = { owner: currentUser, key: saveKey, error: false, failed: new Set(), lastSynced: 0, loading: false, retrying: false };
+    }
+    return syncState;
+  }
+  function renderSyncStatus() {
+    const panel = $('sync-panel'), label = $('sync-status'), retry = $('sync-retry');
+    const state = syncStateForUser();
+    state.failed.forEach(lv => {
+      const entry = (saved.boards || {})[lv];
+      if (!entry || (!entry.pending && !entry.conflicted)) state.failed.delete(lv);
+    });
+    const boards = Object.values(saved.boards || {});
+    const pending = boards.filter(b => b.pending).length;
+    const conflicts = boards.filter(b => b.conflicted).length;
+    const uploading = [...progressPushes.keys()].some(key => key.startsWith(saveKey + ':' + syncSessionId + ':'));
+    let kind = 'guest', text = '游客试玩，进度仅保留在本页', canRetry = false;
+    if (quickMode) text = '快速对局为临时练习，不保存进度';
+    else if (dailyMode) text = currentUser ? '每日棋盘保存在本机，通关需联网确认' : '每日挑战需登录并联网确认成绩';
+    else if (currentUser) {
+      if (conflicts) { kind = 'conflict'; text = conflicts + ' 关存档冲突，本地改动已保留'; canRetry = true; }
+      else if (navigator.onLine === false) { kind = 'offline'; text = '当前离线' + (pending ? '，' + pending + ' 关改动待上传' : '，联网后可同步存档'); canRetry = true; }
+      else if (state.loading || uploading || state.retrying) { kind = 'syncing'; text = '正在同步云存档…'; }
+      else if (state.error || state.failed.size) { kind = 'error'; text = '同步失败' + (pending ? '，' + pending + ' 关改动待上传' : '，请重试'); canRetry = true; }
+      else if (pending) { kind = 'pending'; text = pending + ' 关改动待上传'; canRetry = true; }
+      else if (state.lastSynced) {
+        kind = 'synced'; text = '已同步 · ' + new Date(state.lastSynced).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+      } else { kind = 'pending'; text = '尚未确认云存档状态'; canRetry = true; }
+    }
+    panel.dataset.state = kind;
+    // 同步期间计时保存仍会刷新状态，仅在文案变化时通知读屏软件。
+    if (label.textContent !== text) label.textContent = text;
+    retry.hidden = !canRetry;
+    retry.disabled = state.retrying || navigator.onLine === false;
+    retry.textContent = conflicts ? '处理冲突' : '重试同步';
+  }
+
+  async function retryProgressSync() {
+    if (!currentUser || navigator.onLine === false) { renderSyncStatus(); return; }
+    const state = syncStateForUser(), owner = currentUser, ownerKey = saveKey;
+    if (state.retrying) return;
+    state.retrying = true;
+    renderSyncStatus();
+    try {
+      const pending = Object.keys(saved.boards || {}).filter(k => saved.boards[k].pending || saved.boards[k].conflicted);
+      if (pending.length) {
+        // 用户主动重试才重新打开冲突确认；自动联网重试不会清除冲突标记。
+        pending.forEach(k => { saved.boards[k].conflicted = false; saved.boards[k].pending = true; });
+        persist();
+        await Promise.allSettled(pending.map(k => pushSavedBoard(+k)));
+      } else {
+        const generation = gameGeneration;
+        const changed = await syncProgress();
+        if (currentUser === owner && saveKey === ownerKey && generation === gameGeneration && changed && !dailyMode && !quickMode) loadLevel(level);
+      }
+    } finally {
+      if (currentUser === owner && saveKey === ownerKey) { state.retrying = false; renderSyncStatus(); }
+    }
+  }
+
   // 每个账号/关卡串行上传；冲突时用户确认后才覆盖云端，旧云端由服务端留快照。
   const progressPushes = new Map();
   function pushSavedBoard(lv) {
     if (!currentUser || !saved.boards || !saved.boards[lv] || saved.boards[lv].conflicted) return Promise.resolve();
-    const ownerKey = saveKey, uploadKey = ownerKey + ':' + lv;
+    const ownerKey = saveKey, owner = currentUser;
+    const state = syncStateForUser();
+    const uploadKey = ownerKey + ':' + syncSessionId + ':' + lv;
     if (progressPushes.has(uploadKey)) return progressPushes.get(uploadKey);
     const run = async () => {
       let conflictRetried = false;
-      while (currentUser && saveKey === ownerKey && saved.boards && saved.boards[lv]) {
+      while (currentUser === owner && saveKey === ownerKey && saved.boards && saved.boards[lv]) {
         const st = saved.boards[lv], sentTs = st.ts;
         const payload = { cells: cellsToStr(st.cells), notes: notesToObj(st.notes || []), seconds: st.seconds | 0, baseRevision: st.revision || 0 };
         let d;
         try { d = await apiCall('progress/' + lv, 'PUT', payload); }
         catch (e) {
-          if (saveKey === ownerKey && saved.boards && saved.boards[lv] && e.status === 409 && e.extra) {
+          if (currentUser !== owner || saveKey !== ownerKey) throw e;
+          state.failed.add(lv);
+          if (saved.boards && saved.boards[lv] && e.status === 409 && e.extra) {
             if (!conflictRetried && window.confirm('第 ' + lv + ' 关的云端进度已变化。是否用本地进度更新云端？旧云端将保留在存档历史中；取消则两端均不变。')) {
               saved.boards[lv].revision = e.extra.revision;
               saved.boards[lv].pending = true;
@@ -1183,28 +1291,39 @@
           }
           throw e;
         }
-        if (saveKey !== ownerKey || !saved.boards || !saved.boards[lv]) return;
+        if (currentUser !== owner || saveKey !== ownerKey || !saved.boards || !saved.boards[lv]) return;
         const latest = saved.boards[lv];
         latest.revision = d && d.revision ? d.revision : latest.revision || 0;
         if (latest.ts === sentTs) latest.pending = false;
+        state.failed.delete(lv);
+        state.lastSynced = Date.now();
         persist();
         if (latest.ts === sentTs) return;
       }
     };
-    const promise = run().finally(() => progressPushes.delete(uploadKey));
+    const promise = run().finally(() => {
+      progressPushes.delete(uploadKey);
+      if (currentUser === owner && saveKey === ownerKey) renderSyncStatus();
+    });
     progressPushes.set(uploadKey, promise);
+    renderSyncStatus();
     return promise;
   }
 
   function queuePush() {
-    if (!currentUser) return;
+    renderSyncStatus();
     clearTimeout(pushTimer);
+    if (!currentUser || navigator.onLine === false) return;
     pushTimer = setTimeout(() => {
-      if (!currentUser) return;
+      if (!currentUser || navigator.onLine === false) return;
       const pending = Object.keys(saved.boards || {}).filter(k => saved.boards[k].pending && !saved.boards[k].conflicted);
       pending.forEach(k => pushSavedBoard(+k).catch(() => {}));
     }, 800);
   }
+
+  $('sync-retry').onclick = retryProgressSync;
+  window.addEventListener('offline', renderSyncStatus);
+  window.addEventListener('online', () => { queuePush(); });
 
   // ===== 音效（阶段⑥）：Web Audio 合成，无需音频文件 =====
   let soundOn = store.read('soundOn').soundOn !== false; // 默认开
@@ -1794,6 +1913,7 @@
   }
 
   function updateUserUI() {
+    renderSyncStatus();
     const loginBtn = $('login-btn'), chip = $('user-chip');
     $('guest-notice').hidden = !!currentUser;
     if (currentUser) {
@@ -1832,8 +1952,15 @@
     if (!currentUser) return false;
     const owner = currentUser, ownerKey = saveKey, generation = ++progressSyncGeneration;
     const isCurrent = () => currentUser === owner && saveKey === ownerKey && generation === progressSyncGeneration;
+    const state = syncStateForUser();
+    state.loading = true;
+    renderSyncStatus();
     let cloud = {};
-    try { cloud = (await apiCall('progress', 'GET')).progress || {}; } catch { return false; }
+    try { cloud = (await apiCall('progress', 'GET')).progress || {}; }
+    catch {
+      if (isCurrent()) { state.loading = false; state.error = true; renderSyncStatus(); }
+      return false;
+    }
     if (!isCurrent()) return false;
     // 完成状态独立于最佳成绩：提示局也能通关，但不能生成排行榜成绩。
     let statChanged = false;
@@ -1894,6 +2021,10 @@
       pushSavedBoard(lv).catch(() => {});
     });
     if (changed || statChanged) persist();
+    state.loading = false;
+    state.error = false;
+    state.lastSynced = Date.now();
+    renderSyncStatus();
     if (statChanged) render();
     return changed || statChanged;
   }

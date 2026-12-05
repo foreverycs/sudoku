@@ -23,8 +23,9 @@ test('切关后旧开局响应不覆盖新尝试编号', async () => {
 
 test('提示返回时使用原始格子，切关后不修改棋盘', async () => {
   const response = deferred(), button = {}, messages = [];
-  const ctx = vm.createContext({ $: () => button, dailyMode: false, quickMode: false, selected: 0, given: Array(81).fill(false), board: Array(81).fill(0), notes: Array.from({ length: 81 }, () => new Set()),
+  const ctx = vm.createContext({ $: () => button, dailyReview: false, dailyMode: false, quickMode: false, selected: 0, given: Array(81).fill(false), board: Array(81).fill(0), notes: Array.from({ length: 81 }, () => new Set()),
     currentUser: {}, gameGeneration: 1, level: 1, ensureAttemptStarted: async () => 'key', apiCall: () => response.promise,
+    history: [], snapshot: () => ({}), cleanPeerNotes() {},
     say: s => messages.push(s), sfx() {}, saveGame() {}, render() {}, checkComplete: () => false });
   vm.runInContext(section("  $('hint').onclick", "  $('continue').onclick"), ctx);
   const pending = button.onclick(); await Promise.resolve();

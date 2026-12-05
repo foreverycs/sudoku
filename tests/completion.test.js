@@ -80,7 +80,7 @@ function moveRuntime(overrides = {}) {
     board: Array(81).fill(0), given: Array(81).fill(false), solution: [],
     notes: Array.from({ length: 81 }, () => new Set()), history: [], redoStack: [],
     selected: 0, dailyReview: false, dailyMode: false, quickMode: false, currentUser: null,
-    playStart: 1, noteMode: false, errorCount: 0, challenge: false, seconds: 0,
+    playStart: 1, noteMode: false, errorCount: 0, challenge: false, seconds: 0, autoNotes: true,
     saveGame() {}, render() {}, sfx() {}, say() {}, win() {}, settleDaily() {}, settleComplete() {}, ...overrides
   });
   vm.runInContext(extract('  function duplicate(', '  function erase()'), context);

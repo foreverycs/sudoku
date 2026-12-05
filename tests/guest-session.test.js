@@ -31,7 +31,7 @@ function gameRuntime(raw = memoryStorage()) {
     window: { localStorage: raw, SudokuStorage, confirm: () => assert.fail('游客不应收到存档迁移询问') },
     localStorage: raw, document: { body: { classList: { remove() {} } }, addEventListener() {} },
     $: element, resetGameAttempt() {}, render() {}, updateTimer() {}, loadLeaderboard() {},
-    queuePush() {}, sfx() {}, clearInterval() {}, fmt: String,
+    queuePush() {}, renderSyncStatus() {}, sfx() {}, clearInterval() {}, fmt: String,
     avatarHtml: () => '', renderLevelCard() {}, renderAchievements() {}
   });
   vm.runInContext(read('sudoku-data.js'), context);
