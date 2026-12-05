@@ -25,7 +25,7 @@ function section(file, start, end) {
 // Run actual PHP handler functions without loading config.php or connecting to a database.
 function runPhp(code) {
   const result = spawnSync(php, ['-n', '-d', 'display_errors=stderr', '-d', 'log_errors=0'], {
-    input: '<?php\n' + code, encoding: 'utf8', cwd: root, timeout: 10000, windowsHide: true
+    input: '<?php\nrequire_once ' + literal(path.join(root, 'api/modes.php').replaceAll('\\', '/')) + ';\n' + code, encoding: 'utf8', cwd: root, timeout: 10000, windowsHide: true
   });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -33,15 +33,142 @@ function runPhp(code) {
   return JSON.parse(result.stdout);
 }
 
-test('备份笔记索引覆盖全部 81 格，并拒绝越界和非规范索引', () => {
-  const match = read('api/handlers/profile.php').match(/preg_match\('\/([^']+)\/D', \(string\)\$k\)/);
-  assert.ok(match);
-  const pattern = new RegExp(match[1]);
-  for (let i = 0; i < 81; i++) assert.equal(pattern.test(String(i)), true, '格子 ' + i);
-  for (const key of ['-1', '81', '99', '00', '01', '1.5', '1x']) assert.equal(pattern.test(key), false, key);
+phpTest('笔记索引覆盖全部 81 格，并拒绝越界和非规范索引', () => {
+  const result = runPhp(`
+    $valid = true;
+    for ($i = 0; $i < 81; $i++) $valid = $valid && sudoku_notes_valid(array($i => array(1)), 1);
+    foreach (array('-1', '81', '99', '00', '01', '1.5', '1x') as $key) $valid = $valid && !sudoku_notes_valid(array($key => array(1)), 1);
+    echo json_encode($valid);
+  `);
+  assert.equal(result, true);
 });
 
 const importHandler = section('api/handlers/profile.php', 'function me_import()', '/** POST me/storage/clear');
+
+phpTest('服务端三种尺寸校验、答案和笔记边界独立，拒绝跨模式提交', () => {
+  const validator = section('api/handlers/game.php', 'function validate_solution(', '/** 生成 UUID');
+  const result = runPhp(`
+    function load_sudoku_answers() { return require 'api/sudoku-answers.php'; }
+    ${validator}
+    $result = array();
+    foreach (array(1 => 9, 101 => 4, 201 => 6) as $level => $size) {
+      $answer = sudoku_answer($level);
+      $last = $size * $size - 1;
+      $result[] = validate_solution($answer, $level);
+      $result[] = !validate_solution(str_repeat('1', $size * $size), $level);
+      $result[] = sudoku_cells_valid(str_repeat('0', $size * $size), $level);
+      $result[] = !sudoku_cells_valid(str_repeat('0', $size * $size - 1), $level);
+      $result[] = sudoku_notes_valid(array($last => array($size)), $level);
+      $result[] = !sudoku_notes_valid(array($last + 1 => array(1)), $level);
+      $result[] = !sudoku_notes_valid(array(0 => array($size + 1)), $level);
+      $result[] = !sudoku_notes_valid(array(0 => array(1.5)), $level);
+    }
+    $result[] = !validate_solution(sudoku_answer(1), 101);
+    $result[] = !sudoku_cells_valid(str_repeat('7', 36), 201);
+    $result[] = sudoku_mode(301) === false;
+    echo json_encode($result);
+  `);
+  assert.ok(result.length >= 27);
+  assert.ok(result.every(Boolean));
+});
+
+phpTest('服务端解锁按模式范围查询，经典通关不会解锁小棋盘后续关卡', () => {
+  const unlock = section('api/handlers/game.php', 'function require_unlocked_level(', '/** POST game/hint');
+  const result = runPhp(`
+    $records = array(1, 2, 3, 201, 202);
+    function fail($message, $code = 400) { throw new Exception($message); }
+    class UnlockDb {
+      function prepare($sql) { return new UnlockStatement($sql); }
+    }
+    class UnlockStatement {
+      private $from; private $to;
+      function __construct($sql) { preg_match('/BETWEEN (\\d+) AND (\\d+)/', $sql, $m); $this->from = (int)$m[1]; $this->to = (int)$m[2]; }
+      function execute($params) { if ($params !== array(12)) throw new Exception('账号错误'); }
+      function fetchColumn() { $max = 0; foreach ($GLOBALS['records'] as $lv) if ($lv >= $this->from && $lv <= $this->to) $max = max($max, $lv); return $max; }
+    }
+    function db() { return new UnlockDb(); }
+    ${unlock}
+    $result = array();
+    foreach (array(4 => true, 5 => false, 101 => true, 102 => false, 203 => true, 204 => false) as $level => $allowed) {
+      try { require_unlocked_level(12, $level); $actual = true; } catch (Exception $e) { $actual = false; }
+      $result[] = $actual === $allowed;
+    }
+    echo json_encode($result);
+  `);
+  assert.deepEqual(result, Array(6).fill(true));
+});
+
+phpTest('新模式真实结算处理函数写入独立关卡，提示局不产生最佳和经典勋章', () => {
+  const complete = section('api/handlers/game.php', 'function game_complete()', '/** GET achievements');
+  const validate = section('api/handlers/game.php', 'function validate_solution(', '/** 生成 UUID');
+  const exp = section('api/handlers/game.php', 'function difficulty_exp(', '/** 用户统计');
+  for (const [level, usedHint] of [[101, false], [201, false], [101, true]]) {
+    const result = runPhp(`
+      $writes = array(); $targetLevel = ${level}; $usedHint = ${usedHint ? 1 : 0};
+      function current_user() { return array('uid' => 12); }
+      function body() { return array('level' => $GLOBALS['targetLevel'], 'seconds' => 10, 'attempt_key' => 'test', 'cells' => sudoku_answer($GLOBALS['targetLevel'])); }
+      function ok($data) { echo json_encode(array('ok' => true, 'data' => $data, 'writes' => $GLOBALS['writes'])); exit; }
+      function fail($message, $code = 400) { echo json_encode(array('ok' => false, 'error' => $message)); exit; }
+      function require_unlocked_level($uid, $level) { if ($level !== $GLOBALS['targetLevel']) throw new Exception('模式编号错误'); }
+      function user_stats($uid) { return array(); }
+      function achievement_met($type, $value, $stats, $uid) { throw new Exception('小棋盘不得判定经典勋章'); }
+      function calc_level($exp) { return 1; } function level_exp_into($exp, $level) { return $exp; } function exp_needed($level) { return 100; }
+      class CompleteDb {
+        function beginTransaction() {} function commit() {} function inTransaction() { return false; }
+        function prepare($sql) { return new CompleteStatement($sql); }
+      }
+      class CompleteStatement {
+        private $sql;
+        function __construct($sql) { $this->sql = $sql; }
+        function execute($params) {
+          if (strpos($this->sql, 'INSERT INTO game_records') === 0) $GLOBALS['writes'][] = $params;
+        }
+        function fetch() {
+          $sql = $this->sql;
+          if (strpos($sql, 'SELECT id, started_at') === 0) return array('id' => 1, 'started_at' => '2026-12-05 00:00:00', 'completed_at' => null, 'used_hint' => $GLOBALS['usedHint']);
+          if (strpos($sql, 'SELECT GREATEST') === 0) return array('elapsed' => 4);
+          if (strpos($sql, 'SELECT COUNT(*) AS cnt') === 0) return array('cnt' => 0, 'valid_cnt' => 0, 'best' => 0);
+          if (strpos($sql, 'SELECT MIN(seconds)') === 0) return array('best_seconds' => $GLOBALS['usedHint'] ? null : 10);
+          if (strpos($sql, 'SELECT exp, level') === 0) return array('exp' => 0, 'level' => 1);
+          return array('id' => 12);
+        }
+        function fetchAll() { return array(array('unlocked' => false, 'cond_type' => 'best_seconds_lt', 'cond_value' => 60)); }
+      }
+      function db() { return new CompleteDb(); }
+      ${validate}
+      ${exp}
+      ${complete}
+      game_complete();
+    `);
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.writes.length, 1);
+    assert.equal(result.writes[0][1], level);
+    assert.equal(result.writes[0][4], usedHint ? 1 : 0);
+    assert.equal(result.data.isRecord, !usedHint);
+    assert.deepEqual(result.data.newAchievements, []);
+    assert.equal(result.data.expGain, level === 201 ? 20 : usedHint ? 7 : 12);
+  }
+});
+
+phpTest('备份导入接受不同尺寸的独立关卡，拒绝尺寸和编号不匹配', () => {
+  for (const [level, count, valid] of [[101, 16, true], [201, 36, true], [1, 16, false], [101, 81, false], [301, 81, false]]) {
+    const result = runPhp(`
+      function current_user() { return array('uid' => 12); }
+      function body() { return ${phpJson({ version: 2, progress: [{ level, cells: '0'.repeat(count), notes: {}, seconds: 10 }] })}; }
+      function ok($data) { echo json_encode(true); exit; }
+      function fail($message, $code = 400) { echo json_encode(false); exit; }
+      class BackupDb {
+        function beginTransaction() {} function commit() {}
+        function prepare($sql) { return new BackupStatement(); }
+      }
+      class BackupStatement { function execute($params) {} function fetch() { return false; } }
+      function db() { return new BackupDb(); }
+      ${importHandler}
+      me_import();
+    `);
+    assert.equal(result, valid, '关卡 ' + level + ' / ' + count + ' 格');
+  }
+});
 function importBackup(notes) {
   return runPhp(`
     $writes = array();

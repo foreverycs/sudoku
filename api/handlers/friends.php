@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../modes.php';
 /**
  * 好友系统：双向好友（user_a < user_b 唯一对）+ 好友榜
  * 兼容 PHP 5.4（无 ?? / Throwable / 标量类型 / 箭头函数）
@@ -110,8 +111,7 @@ function leaderboard_friends() {
     $level = isset($_GET['level']) ? (int)$_GET['level'] : 1;
     $period = isset($_GET['period']) ? (string)$_GET['period'] : 'all';
     if (!in_array($period, array('all', 'week', 'month'), true)) $period = 'all';
-    if ($level < 1) $level = 1;
-    if ($level > 100) $level = 100;
+    if (!sudoku_mode($level)) fail('关卡无效');
     $pdo = db();
 
     $ids = friend_ids($uid);

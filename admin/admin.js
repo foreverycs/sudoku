@@ -116,7 +116,7 @@ async function loadOverview(c) {
         '</div></div>';
     };
     const diff = d.difficultyDist || {};
-    const diffKeys = ['入门', '简单', '中等', '困难', '挑战'];
+    const diffKeys = ['入门', '简单', '中等', '困难', '挑战', '4×4', '6×6'];
     const diffMax = Math.max(1, ...diffKeys.map(k => diff[k] || 0));
     const ach = d.achievementStats || [];
     const achMax = Math.max(1, ...ach.map(x => x.count));

@@ -9,7 +9,11 @@
     location.replace(location.pathname + '?v=' + Date.now());
     return;
   }
-  const DATA = window.SUDOKU_DATA || [];
+  const MODES = window.SudokuModes;
+  let modeEpoch = 0;
+  let modeSize = 9, SIZE = 9, BH = 3, BW = 3, CELLS = 81;
+  let DATA = window.SUDOKU_DATA || [];
+  const guestModes = new Map();
   const N = DATA.length || 100;
   const labels = ['晨间练习', '轻松起步', '数字漫步', '午后片刻', '静心推理', '思路交汇', '专注时分', '层层深入', '终极挑战', '大师之路'];
 
@@ -84,9 +88,13 @@
     if (dailyMode) {
       if (dailyAttemptKey) return Promise.resolve(dailyAttemptKey);
       if (!dailyAttemptStartP) {
+        const generation = gameGeneration, owner = currentUser;
         dailyAttemptStartP = apiCall('daily/start', 'POST', {})
-          .then(d => { dailyAttemptKey = d.attempt_key; return dailyAttemptKey; })
-          .catch(e => { dailyAttemptStartP = null; throw e; });
+          .then(d => {
+            if (generation !== gameGeneration || owner !== currentUser || !dailyMode) return null;
+            dailyAttemptKey = d.attempt_key; return dailyAttemptKey;
+          })
+          .catch(e => { if (generation === gameGeneration && owner === currentUser) dailyAttemptStartP = null; throw e; });
       }
       return dailyAttemptStartP;
     }
@@ -116,9 +124,15 @@
   let leaderPeriod = 'all';
   const cellsToStr = a => a.map(x => x | 0).join('');
   const notesToObj = n => { const o = {}; for (let i = 0; i < n.length; i++) { const s = n[i]; const arr = (s instanceof Set) ? [...s] : (Array.isArray(s) ? s : []); if (arr.length) o[i] = arr; } return o; };
-  const strToCells = s => String(s || '').split('').map(x => { x = +x; return (x >= 0 && x <= 9) ? x : 0; });
-  const objToNotes = o => { const a = Array.from({ length: 81 }, () => []); if (o && typeof o === 'object') for (const k in o) if (Array.isArray(o[k])) a[k] = o[k].filter(x => x >= 1 && x <= 9); return a; };
+  const strToCells = s => String(s || '').split('').map(x => { x = +x; return (x >= 0 && x <= SIZE) ? x : 0; });
+  const objToNotes = o => { const a = Array.from({ length: CELLS }, () => []); if (o && typeof o === 'object') for (const k in o) if (/^(0|[1-9][0-9]*)$/.test(k) && +k < CELLS && Array.isArray(o[k])) a[k] = o[k].filter(x => x >= 1 && x <= SIZE); return a; };
   async function apiCall(route, method, data) {
+    const requestSize = modeSize, offset = MODES.config(requestSize).offset;
+    const originalRoute = route;
+    route = route.replace(/^(progress\/)(\d+)/, (_, prefix, lv) => prefix + (+lv + offset));
+    if (/^leaderboard(?:\/friends)?&/.test(route)) route = route.replace(/(&level=)(\d+)/, (_, prefix, lv) => prefix + (+lv + offset));
+    if (route === 'me/stats' || route === 'profile') route += '&size=' + requestSize;
+    if (/^game\//.test(route) && data && data.level) data = { ...data, level: data.level + offset };
     const headers = { 'Content-Type': 'application/json' };
     const t = tokenGet();
     if (t) headers.Authorization = 'Bearer ' + t;
@@ -134,7 +148,15 @@
       e.extra = json.extra; // 409 冲突时附带最新云端记录
       throw e;
     }
-    return json.data;
+    const result = json.data;
+    if (originalRoute === 'progress') {
+      result.progress = Object.fromEntries(Object.entries(result.progress || {}).filter(([key]) => +key > offset && +key <= offset + 100).map(([key, value]) => [+key - offset, value]));
+    }
+    if (originalRoute === 'me/stats') {
+      result.completedLevels = (result.completedLevels || []).map(lv => lv - offset);
+      result.bestByLevel = Object.fromEntries(Object.entries(result.bestByLevel || {}).map(([key, value]) => [+key - offset, value]));
+    }
+    return result;
   }
 
   const fmt = s => String((s / 60) | 0).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
@@ -147,9 +169,10 @@
   function activateUserStorage(user) {
     const uid = user && (user.id || user.uid);
     if (!uid) return false;
-    const nextKey = storage.userKey(uid);
+    const nextKey = storage.userKey(uid, modeSize);
     if (saveKey === nextKey) return false;
-    const active = storage.activate(uid);
+    guestModes.clear();
+    const active = storage.activate(uid, modeSize);
     saveKey = active.key;
     saved = active.data;
     unlocked = clamp(saved.unlocked || 1, 1, N);
@@ -164,6 +187,7 @@
   }
   function activateGuestStorage() {
     if (saveKey === storage.guestKey) return;
+    guestModes.clear();
     saveKey = storage.guestKey;
     saved = store.read();
     unlocked = clamp(saved.unlocked || 1, 1, N);
@@ -185,6 +209,36 @@
     queuePush();
   }
 
+  function switchMode(size, sync = true) {
+    if (![4, 6, 9].includes(size) || size === modeSize) return;
+    if (board.length) saveGame();
+    if (currentUser && navigator.onLine !== false) {
+      Object.keys(saved.boards || {}).filter(key => saved.boards[key].pending && !saved.boards[key].conflicted)
+        .forEach(key => pushSavedBoard(+key).catch(() => {}));
+    }
+    if (!currentUser) guestModes.set(modeSize, { unlocked, completed: [...completed], level, boards: saved.boards || {}, challenge, best });
+    clearInterval(timerId); timerId = null; playStart = 0;
+    clearTimeout(pushTimer);
+    progressSyncGeneration++;
+    modeEpoch++;
+    modeSize = size;
+    const config = MODES.config(size);
+    SIZE = size; BH = config.rows; BW = config.cols; CELLS = size * size;
+    DATA = size === 9 ? window.SUDOKU_DATA : window.SUDOKU_MODE_DATA[size];
+    saveKey = currentUser ? storage.userKey(currentUser.id || currentUser.uid, size) : storage.guestKey;
+    saved = currentUser ? store.read() : guestModes.get(size) || {};
+    unlocked = clamp(saved.unlocked || 1, 1, N);
+    completed = new Set(saved.completed || []);
+    level = clamp(saved.level || 1, 1, unlocked);
+    best = saved.best || {}; challenge = !!saved.challenge;
+    $('challenge').checked = challenge;
+    saved.boards = saved.boards || {};
+    $('overlay').classList.remove('show');
+    shareCtx = null;
+    loadLevel(level);
+    if (currentUser && sync) syncProgress().then(changed => { if (modeSize === size && changed) loadLevel(level); });
+  }
+
   function loadLevel(l) {
     document.body.classList.remove('daily-review-mode');
     dailyMode = false; dailyData = null; dailyDone = false; dailySavedDate = '';
@@ -202,10 +256,10 @@
     solution = [];
     const st = saved.boards ? saved.boards[level] : null;
     const cb = st && st.cells;
-    board = (Array.isArray(cb) && cb.length === 81 && cb.every(x => x >= 0 && x <= 9)) ? cb.slice() : clue.slice();
+    board = (Array.isArray(cb) && cb.length === CELLS && cb.every(x => x >= 0 && x <= SIZE)) ? cb.slice() : clue.slice();
     given = clue.map(x => x > 0);
     const nb = st && st.notes;
-    notes = Array.from({ length: 81 }, (_, i) => Array.isArray(nb && nb[i]) ? new Set(nb[i].filter(x => x >= 1 && x <= 9)) : new Set());
+    notes = Array.from({ length: CELLS }, (_, i) => Array.isArray(nb && nb[i]) ? new Set(nb[i].filter(x => x >= 1 && x <= SIZE)) : new Set());
     history = []; selected = -1;
     redoStack = []; hintCount = 0; errorCount = 0;
     seconds = Math.min(1e5, Math.max(0, (st && st.seconds) | 0));
@@ -245,6 +299,12 @@
   }
 
   function render() {
+    document.querySelectorAll('[data-mode-size]').forEach(button => {
+      const active = +button.dataset.modeSize === modeSize;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+    $('mode-rules').textContent = '数字 1～' + SIZE + '，每行、每列和每个 ' + BH + '×' + BW + ' 宫内不重复';
     if (quickMode) {
       $('level-top').textContent = '快速';
       $('title').textContent = '快速对局';
@@ -311,8 +371,13 @@
   let numEls = [], levelEls = [];
   function buildBoard() {
     boardEl.innerHTML = '';
+    boardEl.style.setProperty('--size', SIZE);
+    boardEl.style.setProperty('--note-cols', BW);
+    boardEl.style.setProperty('--note-rows', BH);
+    boardEl.dataset.size = SIZE;
+    boardEl.setAttribute('aria-label', SIZE + '×' + SIZE + ' 数独棋盘');
     cellEls = [];
-    for (let i = 0; i < 81; i++) {
+    for (let i = 0; i < CELLS; i++) {
       const b = document.createElement('button');
       b.className = 'cell';
       b.setAttribute('role', 'gridcell');
@@ -323,14 +388,18 @@
     boardBuilt = true;
   }
   function paintCell(i) {
-    const b = cellEls[i], r = (i / 9) | 0, c = i % 9, v = board[i];
+    const b = cellEls[i], r = (i / SIZE) | 0, c = i % SIZE, v = board[i];
     b.className = 'cell';
+    if ((c + 1) % BW === 0 && c < SIZE - 1) b.classList.add('box-right');
+    if ((r + 1) % BH === 0 && r < SIZE - 1) b.classList.add('box-bottom');
+    if (c === SIZE - 1) b.classList.add('edge-right');
+    if (r === SIZE - 1) b.classList.add('edge-bottom');
     b.setAttribute('aria-label', `第${r + 1}行第${c + 1}列${v ? '，' + v : ''}`);
     if (given[i]) b.classList.add('given');
     if (selected >= 0) {
-      const sr = (selected / 9) | 0, sc = selected % 9;
+      const sr = (selected / SIZE) | 0, sc = selected % SIZE;
       if (i === selected) b.classList.add('selected');
-      else if (r === sr || c === sc || ((r / 3 | 0) === (sr / 3 | 0) && (c / 3 | 0) === (sc / 3 | 0))) b.classList.add('related');
+      else if (r === sr || c === sc || ((r / BH | 0) === (sr / BH | 0) && (c / BW | 0) === (sc / BW | 0))) b.classList.add('related');
       const selVal = board[selected];
       if (selVal && v === selVal && i !== selected) b.classList.add('same');
     }
@@ -338,23 +407,24 @@
     if (!v && notes[i] && notes[i].size) {
       const box = document.createElement('span');
       box.className = 'notes';
-      for (let d = 1; d <= 9; d++) { const s = document.createElement('span'); s.textContent = notes[i].has(d) ? d : ''; box.append(s); }
+      for (let d = 1; d <= SIZE; d++) { const s = document.createElement('span'); s.textContent = notes[i].has(d) ? d : ''; box.append(s); }
       b.append(box);
     } else if (v) {
       if (!challenge && !given[i] && duplicate(i, v)) b.classList.add('conflict');
     }
   }
   function paintBoard() {
-    if (!boardBuilt) buildBoard();
-    for (let i = 0; i < 81; i++) paintCell(i);
+    if (!boardBuilt || cellEls.length !== CELLS) buildBoard();
+    for (let i = 0; i < CELLS; i++) paintCell(i);
   }
 
   function renderNumbers() {
     const nums = $('numbers');
-    if (!numEls.length) {
+    nums.style.setProperty('--num-cols', SIZE === 9 ? 5 : SIZE);
+    if (numEls.length !== SIZE + 1) {
       nums.innerHTML = '';
       numEls = [];
-      for (let d = 1; d <= 9; d++) {
+      for (let d = 1; d <= SIZE; d++) {
         const btn = document.createElement('button');
         btn.className = 'num';
         const digit = document.createElement('span'); digit.textContent = d;
@@ -365,8 +435,8 @@
         numEls[d] = btn;
       }
     }
-    for (let d = 1; d <= 9; d++) {
-      const remaining = Math.max(0, 9 - board.filter(x => x === d).length);
+    for (let d = 1; d <= SIZE; d++) {
+      const remaining = Math.max(0, SIZE - board.filter(x => x === d).length);
       numEls[d].querySelector('.num-count').textContent = '余 ' + remaining;
       numEls[d].setAttribute('aria-label', '数字 ' + d + '，剩余 ' + remaining + ' 个');
       numEls[d].classList.toggle('exhausted', remaining === 0);
@@ -375,15 +445,15 @@
   }
 
   function duplicate(i, v) {
-    const r = (i / 9) | 0, c = i % 9;
-    for (let k = 0; k < 9; k++) if ((k !== c && board[r * 9 + k] === v) || (k !== r && board[k * 9 + c] === v)) return true;
-    const br = (r / 3) | 0, bc = (c / 3) | 0;
-    for (let y = br * 3; y < br * 3 + 3; y++) for (let x = bc * 3; x < bc * 3 + 3; x++) if ((y !== r || x !== c) && board[y * 9 + x] === v) return true;
+    const r = (i / SIZE) | 0, c = i % SIZE;
+    for (let k = 0; k < SIZE; k++) if ((k !== c && board[r * SIZE + k] === v) || (k !== r && board[k * SIZE + c] === v)) return true;
+    const br = (r / BH) | 0, bc = (c / BW) | 0;
+    for (let y = br * BH; y < br * BH + BH; y++) for (let x = bc * BW; x < bc * BW + BW; x++) if ((y !== r || x !== c) && board[y * SIZE + x] === v) return true;
     return false;
   }
 
   function checkComplete() {
-    if (!board.every(x => x >= 1 && x <= 9)) return false;
+    if (!board.every(x => x >= 1 && x <= SIZE)) return false;
     if (dailyMode) settleDaily(seconds);
     else if (quickMode) {
       if (board.every((value, i) => value === solution[i])) win();
@@ -396,7 +466,7 @@
 
   function enter(d) {
     if (dailyReview) { say('历史回顾为只读模式'); return; }
-    if (selected < 0 || given[selected]) return;
+    if (selected < 0 || given[selected] || !Number.isInteger(d) || d < 1 || d > SIZE) return;
     if (!playStart) startTimer(); // 首次操作（填数/笔记）才开始计时
     if (currentUser) ensureAttemptStarted().catch(() => { /* 启动失败不阻塞本地操作，结算时再试 */ });
     history.push({ board: board.slice(), notes: notes.map(s => new Set(s)) });
@@ -419,10 +489,10 @@
 
   function cleanPeerNotes(cell, digit) {
     if (!autoNotes) return;
-    const row = Math.floor(cell / 9), col = cell % 9;
-    for (let i = 0; i < 81; i++) {
-      const r = Math.floor(i / 9), c = i % 9;
-      if (!board[i] && (r === row || c === col || (Math.floor(r / 3) === Math.floor(row / 3) && Math.floor(c / 3) === Math.floor(col / 3)))) notes[i].delete(digit);
+    const row = Math.floor(cell / SIZE), col = cell % SIZE;
+    for (let i = 0; i < CELLS; i++) {
+      const r = Math.floor(i / SIZE), c = i % SIZE;
+      if (!board[i] && (r === row || c === col || (Math.floor(r / BH) === Math.floor(row / BH) && Math.floor(c / BW) === Math.floor(col / BW)))) notes[i].delete(digit);
     }
   }
 
@@ -479,7 +549,7 @@
     $('modal-review').textContent = reviewLine(t);
     $('modal-record').style.display = isRecord ? 'inline-block' : 'none';
     $('modal-gain').style.display = 'none';
-    shareCtx = { mode: 'level', level, seconds: t, isRecord };
+    shareCtx = { size: modeSize, mode: 'level', level, seconds: t, isRecord };
     $('modal-share').style.display = '';
     $('overlay').classList.add('show');
     render();
@@ -599,16 +669,16 @@
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); redoMove(); return; }
     if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); undoMove(); return; }
     if (e.ctrlKey || e.metaKey) return;
-    if (e.key >= '1' && e.key <= '9') { enter(+e.key); return; }
+    if (e.key >= '1' && e.key <= String(SIZE)) { enter(+e.key); return; }
     if (e.key === 'Backspace' || e.key === 'Delete') { erase(); return; }
     if (selected >= 0 && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
       e.preventDefault();
-      let r = (selected / 9) | 0, c = selected % 9;
-      if (e.key === 'ArrowUp') r = (r + 8) % 9;
-      if (e.key === 'ArrowDown') r = (r + 1) % 9;
-      if (e.key === 'ArrowLeft') c = (c + 8) % 9;
-      if (e.key === 'ArrowRight') c = (c + 1) % 9;
-      selected = r * 9 + c; render();
+      let r = (selected / SIZE) | 0, c = selected % SIZE;
+      if (e.key === 'ArrowUp') r = (r + SIZE - 1) % SIZE;
+      if (e.key === 'ArrowDown') r = (r + 1) % SIZE;
+      if (e.key === 'ArrowLeft') c = (c + SIZE - 1) % SIZE;
+      if (e.key === 'ArrowRight') c = (c + 1) % SIZE;
+      selected = r * SIZE + c; render();
     }
   });
 
@@ -750,11 +820,11 @@
   async function loadLeaderboard(lv) {
     const el = $('leader-list');
     if (!el) return;
-    const cur = lv || level || 1;
+    const cur = lv || level || 1, requestMode = modeSize;
     const intro = $('leader-intro');
     const friendsScope = leaderScope === 'friends';
     const periodLabel = leaderPeriod === 'week' ? '本周' : leaderPeriod === 'month' ? '本月' : '总榜';
-    if (intro) intro.textContent = '第 ' + cur + ' 关 · ' + periodLabel + '最佳用时' + (friendsScope ? ' · 好友' : '');
+    if (intro) intro.textContent = MODES.config(modeSize).name + ' · 第 ' + cur + ' 关 · ' + periodLabel + '最佳用时' + (friendsScope ? ' · 好友' : '');
     const uid = currentUser ? currentUser.id : -1;
     const rowHtml = (u, i, extraTag) => {
       const me = u.id === uid;
@@ -769,6 +839,7 @@
     try {
       const route = (friendsScope ? 'leaderboard/friends' : 'leaderboard') + '&level=' + cur + '&limit=15&period=' + leaderPeriod;
       const d = await apiCall(route, 'GET');
+      if (requestMode !== modeSize) return;
       const list = d.ranking || [];
       if (!list.length) {
         el.innerHTML = '<div class="leader-loading">' + (friendsScope ? '暂无好友上榜，先添加好友吧' : '暂无上榜用户') + '</div>';
@@ -782,6 +853,7 @@
       }
       el.innerHTML = html;
     } catch (e) {
+      if (requestMode !== modeSize) return;
       el.innerHTML = '<div class="leader-loading">排行榜加载失败</div>';
     }
   }
@@ -892,10 +964,14 @@
   // 进入今日挑战：复用棋盘，题面来自每日接口，不写 saved.boards
   async function loadDaily() {
     if (!currentUser) { say('请先登录后参加今日挑战'); openAuth('login'); return; }
+    switchMode(9, false);
+    saveGame();
     resetGameAttempt();
+    const dailyGeneration = gameGeneration;
     dailyAttemptKey = ''; dailyAttemptStartP = null;
     try {
       const d = await apiCall('daily', 'GET');
+      if (dailyGeneration !== gameGeneration) return;
       resetGameAttempt();
       dailyReview = false;
       document.body.classList.remove('daily-review-mode');
@@ -930,9 +1006,13 @@
   async function reviewDailyPuzzle(date) {
     if (!currentUser) { say('登录后可回顾每日题目'); return; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    switchMode(9, false);
+    saveGame();
     resetGameAttempt();
+    const reviewGeneration = gameGeneration;
     try {
       const d = await apiCall('daily/puzzle&date=' + encodeURIComponent(date), 'GET');
+      if (reviewGeneration !== gameGeneration) return;
       resetGameAttempt();
       dailyData = { date: date, solved: true };
       dailyMode = true; dailyReview = true; quickMode = false; dailyDone = true;
@@ -970,7 +1050,7 @@
     $('modal-review').textContent = reviewLine(t);
     $('modal-record').style.display = 'none';
     $('modal-gain').style.display = 'none';
-    shareCtx = { mode: 'daily', seconds: t, isRecord: false };
+    shareCtx = { size: modeSize, mode: 'daily', seconds: t, isRecord: false };
     $('modal-share').style.display = '';
     $('overlay').classList.add('show');
     render();
@@ -981,18 +1061,19 @@
   async function settleDaily(clientSeconds) {
     if (dailySubmitting || dailyReview) return;
     dailySubmitting = true;
-    const submittedBoard = cellsToStr(board), submittedDate = dailySavedDate, submittedKey = saveKey;
+    const submittedBoard = cellsToStr(board), submittedDate = dailySavedDate, submittedKey = saveKey, epoch = modeEpoch;
     try {
       let key = dailyAttemptKey;
       if (!key) { try { key = await ensureAttemptStarted(); } catch (e) { /* 启动失败 */ } }
+      if (epoch !== modeEpoch) return;
       if (!key) { say('每日挑战计时启动失败，成绩未提交'); return; }
       const d = await apiCall('daily/complete', 'POST', { seconds: clientSeconds, cells: submittedBoard, attempt_key: key });
-      if (!dailyMode || dailyReview || dailySavedDate !== submittedDate || saveKey !== submittedKey || cellsToStr(board) !== submittedBoard) return;
+      if (epoch !== modeEpoch || !dailyMode || dailyReview || dailySavedDate !== submittedDate || saveKey !== submittedKey || cellsToStr(board) !== submittedBoard) return;
       if (d.seconds) {
         seconds = d.seconds;
         playAcc = seconds * 1000; playStart = 0;
         $('modal-time').textContent = fmt(seconds);
-        shareCtx = { mode: 'daily', seconds, isRecord: false };
+        shareCtx = { size: modeSize, mode: 'daily', seconds, isRecord: false };
         saveDailyLocal();
       }
       sfx('win');
@@ -1023,16 +1104,18 @@
   let shareCtx = null;
 
   function drawMiniGrid(g, x, y, size) {
-    const cell = size / 9;
+    const m = MODES.config(shareCtx.size || 9), cell = size / m.size;
     g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 1;
-    for (let i = 0; i <= 9; i++) {
+    for (let i = 0; i <= m.size; i++) {
       g.beginPath(); g.moveTo(x + i * cell, y); g.lineTo(x + i * cell, y + size); g.stroke();
       g.beginPath(); g.moveTo(x, y + i * cell); g.lineTo(x + size, y + i * cell); g.stroke();
     }
     g.lineWidth = 2.5;
-    for (let i = 0; i <= 3; i++) {
-      g.beginPath(); g.moveTo(x + i * 3 * cell, y); g.lineTo(x + i * 3 * cell, y + size); g.stroke();
-      g.beginPath(); g.moveTo(x, y + i * 3 * cell); g.lineTo(x + size, y + i * 3 * cell); g.stroke();
+    for (let i = 0; i <= m.size; i += m.cols) {
+      g.beginPath(); g.moveTo(x + i * cell, y); g.lineTo(x + i * cell, y + size); g.stroke();
+    }
+    for (let i = 0; i <= m.size; i += m.rows) {
+      g.beginPath(); g.moveTo(x, y + i * cell); g.lineTo(x + size, y + i * cell); g.stroke();
     }
   }
 
@@ -1063,6 +1146,8 @@
     const title = isDaily ? '今日挑战' : (shareCtx.mode === 'quick' ? '快速对局' : ('第 ' + shareCtx.level + ' 关'));
     g.font = '700 42px system-ui, sans-serif';
     g.fillText(title, P, 240);
+    g.font = '400 18px system-ui, sans-serif';
+    g.fillText(MODES.config(shareCtx.size || 9).name, P, 205);
 
     // 用时
     g.font = '700 78px system-ui, sans-serif';
@@ -1179,7 +1264,7 @@
         if (d.bestSeconds) best[level] = d.bestSeconds;
         $('modal-best').textContent = d.isRecord ? '新纪录！' : fmt(d.bestSeconds || d.seconds);
         $('modal-record').style.display = d.isRecord ? 'inline-block' : 'none';
-        shareCtx = { mode: 'level', level, seconds: d.seconds, isRecord: !!d.isRecord };
+        shareCtx = { size: modeSize, mode: 'level', level, seconds: d.seconds, isRecord: !!d.isRecord };
         $('modal-time').textContent = fmt(seconds);
         saveGame();
       }
@@ -1263,19 +1348,19 @@
   const progressPushes = new Map();
   function pushSavedBoard(lv) {
     if (!currentUser || !saved.boards || !saved.boards[lv] || saved.boards[lv].conflicted) return Promise.resolve();
-    const ownerKey = saveKey, owner = currentUser;
+    const ownerKey = saveKey, owner = currentUser, epoch = modeEpoch;
     const state = syncStateForUser();
     const uploadKey = ownerKey + ':' + syncSessionId + ':' + lv;
     if (progressPushes.has(uploadKey)) return progressPushes.get(uploadKey);
     const run = async () => {
       let conflictRetried = false;
-      while (currentUser === owner && saveKey === ownerKey && saved.boards && saved.boards[lv]) {
+      while (currentUser === owner && saveKey === ownerKey && modeEpoch === epoch && saved.boards && saved.boards[lv]) {
         const st = saved.boards[lv], sentTs = st.ts;
         const payload = { cells: cellsToStr(st.cells), notes: notesToObj(st.notes || []), seconds: st.seconds | 0, baseRevision: st.revision || 0 };
         let d;
         try { d = await apiCall('progress/' + lv, 'PUT', payload); }
         catch (e) {
-          if (currentUser !== owner || saveKey !== ownerKey) throw e;
+          if (currentUser !== owner || saveKey !== ownerKey || modeEpoch !== epoch) throw e;
           state.failed.add(lv);
           if (saved.boards && saved.boards[lv] && e.status === 409 && e.extra) {
             if (!conflictRetried && window.confirm('第 ' + lv + ' 关的云端进度已变化。是否用本地进度更新云端？旧云端将保留在存档历史中；取消则两端均不变。')) {
@@ -1291,7 +1376,7 @@
           }
           throw e;
         }
-        if (currentUser !== owner || saveKey !== ownerKey || !saved.boards || !saved.boards[lv]) return;
+        if (currentUser !== owner || saveKey !== ownerKey || modeEpoch !== epoch || !saved.boards || !saved.boards[lv]) return;
         const latest = saved.boards[lv];
         latest.revision = d && d.revision ? d.revision : latest.revision || 0;
         if (latest.ts === sentTs) latest.pending = false;
@@ -1303,7 +1388,7 @@
     };
     const promise = run().finally(() => {
       progressPushes.delete(uploadKey);
-      if (currentUser === owner && saveKey === ownerKey) renderSyncStatus();
+      if (currentUser === owner && saveKey === ownerKey && modeEpoch === epoch) renderSyncStatus();
     });
     progressPushes.set(uploadKey, promise);
     renderSyncStatus();
@@ -1438,6 +1523,7 @@
   }
   // 从完整解挖洞，保持唯一解，直到剩 targetClues 个线索
   function makePuzzle(targetClues) {
+    if (SIZE !== 9) return MODES.generate(SIZE, targetClues);
     const sol = genFullGrid();
     if (!sol) return null;
     const cells = sol.slice();
@@ -1454,7 +1540,8 @@
   }
 
   function startQuick() {
-    const target = 34 + ((Math.random() * 8) | 0); // 34-41 线索（中等）
+    if (!dailyMode && board.length) saveGame();
+    const target = SIZE === 4 ? 7 : SIZE === 6 ? 18 : 34 + ((Math.random() * 8) | 0);
     const p = makePuzzle(target);
     if (!p) { say('生成快速对局失败，请重试'); return; }
     resetGameAttempt();
@@ -1465,7 +1552,7 @@
     solution = p.solution.slice();
     board = p.cells.slice();
     given = board.map(x => x > 0);
-    notes = Array.from({ length: 81 }, () => new Set());
+    notes = Array.from({ length: CELLS }, () => new Set());
     history = []; selected = -1; seconds = 0; noteMode = false;
     redoStack = []; hintCount = 0; errorCount = 0;
     $('notes').classList.remove('active');
@@ -1485,7 +1572,7 @@
     $('modal-best').textContent = '--';
     $('modal-review').textContent = reviewLine(t);
     $('modal-gain').style.display = 'none';
-    shareCtx = { mode: 'quick', seconds: t, isRecord: false };
+    shareCtx = { size: modeSize, mode: 'quick', seconds: t, isRecord: false };
     $('modal-share').style.display = '';
     $('overlay').classList.add('show');
     render();
@@ -1516,12 +1603,15 @@
       renderProfile(d);
       if (!$('pf-history-level').options.length) $('pf-history-level').innerHTML = Array.from({ length: N }, (_, i) => '<option value="' + (i + 1) + '">第 ' + (i + 1) + ' 关</option>').join('');
       $('pf-history-level').value = String(level);
+      $('pf-mode-label').textContent = MODES.config(modeSize).name;
       loadProgressHistory();
       dailyCalInit();
       loadDailyCalendar();
     } catch (e) { say('加载主页失败：' + e.message); }
   }
   function closeProfile() { $('profile-overlay').classList.remove('show'); }
+
+  function recordLabel(id) { const decoded = MODES.decode(+id); return decoded ? MODES.config(decoded.size).name + ' · 第 ' + decoded.level + ' 关' : '未知关卡'; }
 
   function renderProfile(d) {
     const u = d.user;
@@ -1551,7 +1641,7 @@
       : '<span class="pf-empty">暂无勋章，完成关卡解锁成就</span>';
     const rec = d.recent || [];
     $('pf-recent').innerHTML = rec.length ? rec.map(r =>
-      '<div class="pf-rec"><span class="pf-rec-lv">第' + r.level + '关</span>'
+      '<div class="pf-rec"><span class="pf-rec-lv">' + recordLabel(r.level) + '</span>'
       + '<span class="pf-rec-time">' + fmtClock(r.seconds) + '</span>'
       + (r.is_record ? '<span class="pf-rec-badge">纪录</span>' : '')
       + '</div>').join('')
@@ -1640,13 +1730,14 @@
 
   function previewProgressHistory(btn) {
     const cells = strToCells(btn.dataset.historyCells || '');
-    if (cells.length !== 81) { say('历史快照棋盘数据无效'); return; }
+    if (cells.length !== CELLS) { say('历史快照棋盘数据无效'); return; }
     const lv = clamp(parseInt($('pf-history-level').value, 10) || level, 1, N);
     const overlay = document.createElement('div');
     overlay.className = 'overlay show';
     overlay.innerHTML = '<div class="modal pf-preview"><h3>第 ' + lv + ' 关历史预览</h3><div class="pf-preview-grid"></div><div class="pf-preview-actions"><button class="modal-btn ghost" type="button" data-close>返回</button><button class="modal-btn primary" type="button" data-restore>恢复此版本</button></div></div>';
     const grid = overlay.querySelector('.pf-preview-grid');
-    grid.innerHTML = cells.map((v, i) => '<div class="pf-preview-cell">' + (v || '') + '</div>').join('');
+    grid.style.setProperty('--size', SIZE);
+    grid.innerHTML = cells.map((v, i) => '<div class="pf-preview-cell' + ((i % SIZE + 1) % BW === 0 ? ' box-right' : '') + ((Math.floor(i / SIZE) + 1) % BH === 0 ? ' box-bottom' : '') + '">' + (v || '') + '</div>').join('');
     document.body.appendChild(overlay);
     overlay.querySelector('[data-close]').onclick = () => overlay.remove();
     overlay.onclick = e => { if (e.target === overlay) overlay.remove(); };
@@ -1709,6 +1800,18 @@
     } catch (e) { say('导出失败：' + e.message); }
   }
 
+  function clearModeBoardCaches(sizes = [4, 6, 9]) {
+    modeEpoch++;
+    clearTimeout(pushTimer);
+    for (const size of sizes) {
+      const key = storage.userKey(currentUser.id || currentUser.uid, size);
+      const data = storage.read(key);
+      data.boards = {};
+      storage.write(data, key);
+    }
+    if (sizes.includes(modeSize)) saved.boards = {};
+  }
+
   let pendingBackup = null;
   async function refreshBackupStatus() {
     const status = $('backup-status');
@@ -1717,7 +1820,7 @@
       const cloud = await apiCall('progress', 'GET');
       const count = Object.keys(cloud.progress || {}).length;
       const localCount = Object.keys((saved && saved.boards) || {}).length;
-      status.textContent = '当前账号「' + (currentUser.nickname || currentUser.username) + '」：本地 ' + localCount + ' 关，云端 ' + count + ' 关。每日完成记录独立同步。';
+      status.textContent = MODES.config(modeSize).name + ' · 当前账号「' + (currentUser.nickname || currentUser.username) + '」：本地 ' + localCount + ' 关，云端 ' + count + ' 关。每日完成记录独立同步。';
     } catch (e) { status.textContent = '无法读取云端存档：' + e.message; }
   }
 
@@ -1753,7 +1856,7 @@
     try {
       const parsed = JSON.parse(await file.text());
       const version = +parsed.backupVersion || +parsed.version || 0;
-      if (version < 1 || version > 2 || !Array.isArray(parsed.progress) || parsed.progress.length > 100) throw new Error('备份版本或进度列表无效');
+      if (version < 1 || version > 2 || !Array.isArray(parsed.progress) || parsed.progress.length > 300) throw new Error('备份版本或进度列表无效');
       const daily = Array.isArray(parsed.daily) ? parsed.daily : [];
       if (daily.length > 3650) throw new Error('每日记录数量超过限制');
       pendingBackup = { version, progress: parsed.progress, daily, dailySignature: parsed.dailySignature || '' };
@@ -1769,6 +1872,7 @@
     if (!window.confirm('将恢复 ' + info.progress.length + ' 关进度和 ' + info.daily.length + ' 条每日记录到当前账号。此操作不可自动撤销，继续吗？')) return;
     try {
       const result = await apiCall('me/import', 'POST', { version: info.version, progress: info.progress, daily: info.daily, dailySignature: info.dailySignature });
+      clearModeBoardCaches([...new Set(info.progress.map(row => MODES.decode(+row.level)).filter(Boolean).map(mode => mode.size))]);
       pendingBackup = null; $('backup-file').value = ''; $('backup-preview').textContent = '';
       await syncProgress(); await refreshBackupStatus(); loadLevel(level);
       say('备份恢复完成：' + result.restoredLevels + ' 关进度' + (result.skippedUntrustedDaily ? '；未恢复无签名每日记录' : ''));
@@ -1779,7 +1883,7 @@
     if (!window.confirm('将删除账号的云端棋盘进度和每日挑战记录；成绩、经验、勋章及进度历史保留。此操作不可撤销，继续吗？')) return;
     try {
       await apiCall('me/storage/clear', 'POST', {});
-      saved.boards = {}; persist(); await refreshBackupStatus(); loadLevel(level);
+      clearModeBoardCaches(); persist(); await refreshBackupStatus(); loadLevel(level);
       say('云端棋盘与每日记录已清空');
     } catch (e) { say('清理失败：' + e.message); }
   }
@@ -2126,6 +2230,7 @@
   }
 
   bindAuth();
+  document.querySelectorAll('[data-mode-size]').forEach(button => { button.onclick = () => switchMode(+button.dataset.modeSize); });
   bindShare();
   bindProfile();
   bindFriends();

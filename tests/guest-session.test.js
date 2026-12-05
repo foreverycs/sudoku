@@ -26,8 +26,8 @@ function gameRuntime(raw = memoryStorage()) {
     if (!elements.has(id)) elements.set(id, { style: {}, classList: { remove() {}, add() {}, toggle() {} }, addEventListener() {} });
     return elements.get(id);
   };
-  const context = vm.createContext({
-    N: 100, currentUser: null, shareCtx: null,
+  const context = vm.createContext({ SIZE: 9, BH: 3, BW: 3, CELLS: 81, modeEpoch: 0, modeSize: 9,
+    N: 100, currentUser: null, shareCtx: null, guestModes: new Map(),
     window: { localStorage: raw, SudokuStorage, confirm: () => assert.fail('游客不应收到存档迁移询问') },
     localStorage: raw, document: { body: { classList: { remove() {} } }, addEventListener() {} },
     $: element, resetGameAttempt() {}, render() {}, updateTimer() {}, loadLeaderboard() {},

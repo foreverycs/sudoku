@@ -9,7 +9,7 @@ const solved = Array.from({ length: 81 }, (_, i) => (Math.floor(i / 9) * 3 + Mat
 
 function runtime(overrides = {}) {
   const calls = [];
-  const context = vm.createContext({ board: solved.slice(), solution: solved.slice(), dailyMode: false, quickMode: false, currentUser: null, seconds: 42,
+  const context = vm.createContext({ SIZE: 9, BH: 3, BW: 3, CELLS: 81, modeEpoch: 0, modeSize: 9, board: solved.slice(), solution: solved.slice(), dailyMode: false, quickMode: false, currentUser: null, seconds: 42,
     win: () => calls.push('win'), settleComplete: () => calls.push('server'), settleDaily: () => calls.push('daily'), say: () => calls.push('error'), ...overrides });
   vm.runInContext(extract('  function duplicate(', '  function enter('), context);
   return { context, calls };
@@ -46,7 +46,7 @@ test('两种提示均检查完成，提示局依据服务器结果而非本地�
   assert.equal((hint.match(/checkComplete\(\)/g) || []).length, 2);
   const win = extract('  function reviewLine(', '  function say(');
   const elements = {};
-  const context = vm.createContext({ quickMode: false, dailyMode: false, completed: new Set(), unlocked: 1, N: 100, level: 1,
+  const context = vm.createContext({ SIZE: 9, BH: 3, BW: 3, CELLS: 81, modeEpoch: 0, modeSize: 9, quickMode: false, dailyMode: false, completed: new Set(), unlocked: 1, N: 100, level: 1,
     seconds: 12, best: { 1: 50 }, timerId: 1, playStart: 1, shareCtx: null, hintCount: 0, errorCount: 0, given: Array.from({ length: 81 }, () => false),
     $: id => elements[id] ||= { style: {}, classList: { add() {} } },
     sfx() {}, updateTimer() {}, saveGame() {}, clearInterval() {}, render() {}, fmt: String });
@@ -59,7 +59,7 @@ test('两种提示均检查完成，提示局依据服务器结果而非本地�
 
 test('撤销后可重做，新落子会清空重做栈', () => {
   const code = extract('  function snapshot()', '  function reviewLine(');
-  const ctx = vm.createContext({
+  const ctx = vm.createContext({ SIZE: 9, BH: 3, BW: 3, CELLS: 81, modeEpoch: 0, modeSize: 9,
     board: [5], notes: [new Set([1])], history: [], redoStack: [], dailyReview: false,
     saveGame() {}, render() {}, say() {}
   });
@@ -76,7 +76,7 @@ test('撤销后可重做，新落子会清空重做栈', () => {
 });
 
 function moveRuntime(overrides = {}) {
-  const context = vm.createContext({
+  const context = vm.createContext({ SIZE: 9, BH: 3, BW: 3, CELLS: 81, modeEpoch: 0, modeSize: 9,
     board: Array(81).fill(0), given: Array(81).fill(false), solution: [],
     notes: Array.from({ length: 81 }, () => new Set()), history: [], redoStack: [],
     selected: 0, dailyReview: false, dailyMode: false, quickMode: false, currentUser: null,

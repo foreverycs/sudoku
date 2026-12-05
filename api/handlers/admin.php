@@ -59,11 +59,13 @@ function admin_overview() {
         $achStats[] = array('code' => $r['code'], 'name' => $r['name'], 'icon' => $r['icon'], 'count' => (int)$r['cnt']);
     }
     // 难度分布（完成记录按关卡分档）
-    $diff = array('入门' => 0, '简单' => 0, '中等' => 0, '困难' => 0, '挑战' => 0);
+    $diff = array('入门' => 0, '简单' => 0, '中等' => 0, '困难' => 0, '挑战' => 0, '4×4' => 0, '6×6' => 0);
     $st = $pdo->query('SELECT level, COUNT(*) AS c FROM game_records GROUP BY level');
     foreach ($st->fetchAll() as $r) {
         $lv = (int)$r['level'];
-        if ($lv <= 20) $diff['入门'] += (int)$r['c'];
+        if ($lv >= 201 && $lv <= 300) $diff['6×6'] += (int)$r['c'];
+        elseif ($lv >= 101 && $lv <= 200) $diff['4×4'] += (int)$r['c'];
+        elseif ($lv <= 20) $diff['入门'] += (int)$r['c'];
         elseif ($lv <= 40) $diff['简单'] += (int)$r['c'];
         elseif ($lv <= 60) $diff['中等'] += (int)$r['c'];
         elseif ($lv <= 80) $diff['困难'] += (int)$r['c'];

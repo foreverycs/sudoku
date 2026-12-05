@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../modes.php';
 require_once __DIR__ . '/../db.php';
 require_once __DIR__ . '/../resp.php';
 require_once __DIR__ . '/../auth.php';
@@ -34,19 +35,10 @@ function progress_save($level) {
     $seconds      = isset($b['seconds']) ? (int)$b['seconds'] : 0;
     $baseRevision = isset($b['baseRevision']) ? (int)$b['baseRevision'] : 0;
 
-    if ($level < 1 || $level > 100) fail('关卡无效');
-    if (strlen($cells) !== 81 || !preg_match('/^[0-9]{81}$/', $cells)) fail('cells 格式错误，需 81 位数字');
+    if (!sudoku_mode($level)) fail('关卡无效');
+    if (!sudoku_cells_valid($cells, $level)) fail('棋盘尺寸或数字范围无效');
     if ($seconds < 0 || $seconds > 100000) fail('用时无效');
-    if (!is_array($notes)) fail('notes 格式错误');
-    $noteCount = 0;
-    foreach ($notes as $k => $v) {
-        if (!is_array($v)) continue;
-        foreach ($v as $n) {
-            if (!is_numeric($n) || (int)$n < 1 || (int)$n > 9) fail('笔记值无效');
-        }
-        $noteCount += count($v);
-    }
-    if ($noteCount > 500) fail('笔记过多');
+    if (!sudoku_notes_valid($notes, $level)) fail('笔记格式或范围无效');
     $notesJson = json_encode($notes);
 
     $pdo = db();
@@ -123,7 +115,7 @@ function progress_save($level) {
 /** GET progress/{level}/history：最近 10 个自动快照 */
 function progress_history($level) {
     $c = current_user();
-    if ($level < 1 || $level > 100) fail('关卡无效');
+    if (!sudoku_mode($level)) fail('关卡无效');
     $st = db()->prepare('SELECT id, seconds, revision, created_at, cells, notes FROM game_progress_history WHERE user_id = ? AND level = ? ORDER BY id DESC LIMIT 10');
     $st->execute(array((int)$c['uid'], $level));
     $rows = $st->fetchAll();
@@ -147,7 +139,7 @@ function progress_restore($level) {
     $b = body();
     $historyId = isset($b['historyId']) ? (int)$b['historyId'] : 0;
     $baseRevision = isset($b['baseRevision']) ? (int)$b['baseRevision'] : 0;
-    if ($level < 1 || $level > 100 || $historyId < 1) fail('恢复参数无效');
+    if (!sudoku_mode($level) || $historyId < 1) fail('恢复参数无效');
     $pdo = db();
     $uid = (int)$c['uid'];
     try {

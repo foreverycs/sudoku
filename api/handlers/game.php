@@ -5,6 +5,7 @@ require_once __DIR__ . '/../resp.php';
 require_once __DIR__ . '/../auth.php';
 require_once __DIR__ . '/../compat.php';
 require_once __DIR__ . '/../security.php';
+require_once __DIR__ . '/../modes.php';
 require_once __DIR__ . '/auth.php'; // exp_needed / calc_level / level_exp_into
 
 /** 加载权威答案（PHP 数组，81 字符 x 100，由 gen-answers.js 从 sudoku-data.js 生成） */
@@ -18,14 +19,10 @@ function load_sudoku_answers() {
     return $ans;
 }
 
-/** 验证提交棋盘是否为权威解（81 位数字，逐位比较） */
+/** 按模式验证棋盘长度、数字范围和权威解，逐位比较。 */
 function validate_solution($submittedCells, $level) {
-    $ans = load_sudoku_answers();
-    if (!isset($ans[$level - 1])) return false;
-    $answer = (string)$ans[$level - 1];
-    if (strlen($submittedCells) !== 81 || strlen($answer) !== 81) return false;
-    if (!preg_match('/^[0-9]{81}$/', $submittedCells)) return false;
-    return $submittedCells === $answer;
+    $answer = sudoku_answer($level);
+    return $answer !== null && sudoku_cells_valid($submittedCells, $level) && $submittedCells === $answer;
 }
 
 /** 生成 UUID v4（简易版，PHP 5.4 兼容） */
@@ -53,9 +50,12 @@ function gen_uuid() {
 
 /** 依据服务端历史最高完成关卡检查解锁范围，允许重玩。 */
 function require_unlocked_level($uid, $level) {
-    $st = db()->prepare('SELECT COALESCE(MAX(level),0) FROM game_records WHERE user_id = ?');
+    $mode = sudoku_mode($level);
+    if (!$mode) fail('关卡无效');
+    $offset = $mode['offset'];
+    $st = db()->prepare('SELECT COALESCE(MAX(level),0) FROM game_records WHERE user_id = ? AND level BETWEEN ' . ($offset + 1) . ' AND ' . ($offset + 100));
     $st->execute(array((int)$uid));
-    $unlocked = min(100, (int)$st->fetchColumn() + 1);
+    $unlocked = min($offset + 100, max($offset, (int)$st->fetchColumn()) + 1);
     if ($level > $unlocked) fail('该关尚未解锁，请先完成前面的关卡', 403);
 }
 
@@ -65,10 +65,11 @@ function game_hint() {
     $level = isset($b['level']) ? (int)$b['level'] : 0;
     $attemptKey = isset($b['attempt_key']) ? trim((string)$b['attempt_key']) : '';
     $cell = isset($b['cell']) ? (int)$b['cell'] : -1;
-    if ($level < 1 || $level > 100 || $attemptKey === '' || $cell < 0 || $cell > 80) fail('提示参数无效');
+    $mode = sudoku_mode($level);
+    if (!$mode || $attemptKey === '' || $cell < 0 || $cell >= $mode['size'] * $mode['size']) fail('提示参数无效');
     require_unlocked_level($c['uid'], $level);
-    $answers = load_sudoku_answers();
-    if (!isset($answers[$level - 1])) fail('题目答案不存在', 500);
+    $answer = sudoku_answer($level);
+    if ($answer === null) fail('题目答案不存在', 500);
     $pdo = db();
     try {
         $pdo->beginTransaction();
@@ -85,7 +86,7 @@ function game_hint() {
         if ($pdo->inTransaction()) $pdo->rollBack();
         fail('提示请求失败', 500);
     }
-    ok(array('cell' => $cell, 'value' => (int)$answers[$level - 1][$cell], 'usedHint' => true));
+    ok(array('cell' => $cell, 'value' => (int)$answer[$cell], 'usedHint' => true));
 }
 
 /** POST game/start：开始一次服务端尝试，返回幂等 attempt_key */
@@ -93,7 +94,7 @@ function game_start() {
     $c = current_user();
     $b = body();
     $level = isset($b['level']) ? (int)$b['level'] : 0;
-    if ($level < 1 || $level > 100) fail('关卡无效');
+    if (!sudoku_mode($level)) fail('关卡无效');
     $pdo = db();
     $uid = (int)$c['uid'];
     require_unlocked_level($uid, $level);
@@ -122,6 +123,9 @@ function daily_start() {
 
 /** 按难度给基础经验：入门20/简单30/中等40/困难50/挑战60（1-100 关，每20关一档） */
 function difficulty_exp($level) {
+    $mode = sudoku_mode($level);
+    if ($mode && $mode['size'] === 4) return 5;
+    if ($mode && $mode['size'] === 6) return 10;
     $l = (int)$level;
     if ($l <= 20) return 20;
     if ($l <= 40) return 30;
@@ -131,8 +135,9 @@ function difficulty_exp($level) {
 }
 
 /** 用户统计（勋章判定依据） */
-function user_stats($uid) {
-    $st = db()->prepare('SELECT COUNT(DISTINCT level) AS cc, COUNT(*) AS attempts, COALESCE(SUM(seconds),0) AS ts, COALESCE(AVG(seconds),0) AS av, COALESCE(MIN(CASE WHEN used_hint = 0 THEN seconds END),0) AS bm, COALESCE(MAX(level),0) AS ml FROM game_records WHERE user_id = ?');
+function user_stats($uid, $offset = 0) {
+    $offset = in_array((int)$offset, array(0, 100, 200), true) ? (int)$offset : 0;
+    $st = db()->prepare('SELECT COUNT(DISTINCT level) AS cc, COUNT(*) AS attempts, COALESCE(SUM(seconds),0) AS ts, COALESCE(AVG(seconds),0) AS av, COALESCE(MIN(CASE WHEN used_hint = 0 THEN seconds END),0) AS bm, COALESCE(MAX(level),0) AS ml FROM game_records WHERE user_id = ? AND level BETWEEN ' . ($offset + 1) . ' AND ' . ($offset + 100));
     $st->execute([(int)$uid]);
     $r = $st->fetch();
     return array(
@@ -141,7 +146,7 @@ function user_stats($uid) {
         'total_seconds'  => (int)$r['ts'],
         'average_seconds'=> (int)round((float)$r['av']),
         'best_min'       => (int)$r['bm'],
-        'max_level'      => (int)$r['ml'],
+        'max_level'      => max(0, (int)$r['ml'] - $offset),
     );
 }
 
@@ -165,10 +170,10 @@ function game_complete() {
     $seconds = isset($b['seconds']) ? (int)$b['seconds'] : 0;
     $attemptKey = isset($b['attempt_key']) ? trim((string)$b['attempt_key']) : '';
     $cells   = isset($b['cells']) ? trim((string)$b['cells']) : '';
-    if ($level < 1 || $level > 100) fail('关卡无效');
+    if (!sudoku_mode($level)) fail('关卡无效');
     if ($seconds < 0 || $seconds > 100000) fail('用时无效');
     if ($attemptKey === '' || strlen($attemptKey) > 64) fail('缺少 attempt_key');
-    if (!preg_match('/^[0-9]{81}$/', $cells)) fail('棋盘数据无效');
+    if (!sudoku_cells_valid($cells, $level)) fail('棋盘数据无效');
 
     $pdo = db();
     $uid = (int)$c['uid'];
@@ -232,7 +237,7 @@ function game_complete() {
         $base = difficulty_exp($level);
         $expGain = $base;
         if ($first) $expGain += (int)floor($base * 0.5);
-        if ($isRecord) $expGain += 20;
+        if ($isRecord) $expGain += ($level <= 100 ? 20 : 5);
 
         // 记录通关
         $pdo->prepare('INSERT INTO game_records (user_id, level, seconds, is_record, used_hint) VALUES (?,?,?,?,?)')
@@ -247,7 +252,7 @@ function game_complete() {
         $st->execute(array($uid));
         $newAch = array();
         foreach ($st->fetchAll() as $a) {
-            if ($a['unlocked']) continue;
+            if ($a['unlocked'] || $level > 100) continue;
             if (achievement_met($a['cond_type'], $a['cond_value'], $stats, $uid)) {
                 $ins = $pdo->prepare('INSERT IGNORE INTO user_achievements (user_id, achievement_id) VALUES (?,?)');
                 $ins->execute(array($uid, $a['id']));
@@ -328,13 +333,14 @@ function achievements_list() {
 /** GET me/stats：完成关卡含提示局，最佳成绩仅含无提示局。 */
 function me_stats() {
     $c = current_user();
-    $stats = user_stats($c['uid']);
-    $st = db()->prepare('SELECT DISTINCT level FROM game_records WHERE user_id = ? ORDER BY level');
+    $offset = sudoku_request_offset();
+    $stats = user_stats($c['uid'], $offset);
+    $st = db()->prepare('SELECT DISTINCT level FROM game_records WHERE user_id = ? AND level BETWEEN ' . ($offset + 1) . ' AND ' . ($offset + 100) . ' ORDER BY level');
     $st->execute(array($c['uid']));
     $completedLevels = array();
     foreach ($st->fetchAll() as $r) $completedLevels[] = (int)$r['level'];
-    $unlocked = min(100, ($completedLevels ? max($completedLevels) : 0) + 1);
-    $st = db()->prepare('SELECT level, MIN(seconds) AS best FROM game_records WHERE user_id = ? AND used_hint = 0 GROUP BY level ORDER BY level');
+    $unlocked = min(100, ($completedLevels ? max($completedLevels) - $offset : 0) + 1);
+    $st = db()->prepare('SELECT level, MIN(seconds) AS best FROM game_records WHERE user_id = ? AND used_hint = 0 AND level BETWEEN ' . ($offset + 1) . ' AND ' . ($offset + 100) . ' GROUP BY level ORDER BY level');
     $st->execute([$c['uid']]);
     $bestByLevel = array();
     foreach ($st->fetchAll() as $r) $bestByLevel[(int)$r['level']] = (int)$r['best'];
@@ -361,8 +367,7 @@ function leaderboard() {
     $level = isset($_GET['level']) ? (int)$_GET['level'] : 1;
     $period = isset($_GET['period']) ? (string)$_GET['period'] : 'all';
     if (!in_array($period, array('all', 'week', 'month'), true)) $period = 'all';
-    if ($level < 1) $level = 1;
-    if ($level > 100) $level = 100;
+    if (!sudoku_mode($level)) fail('关卡无效');
     $pdo = db();
     $periodSql = '';
     if ($period === 'week') $periodSql = ' AND played_at >= DATE_SUB(CURDATE(), INTERVAL WEEKDAY(CURDATE()) DAY)';
