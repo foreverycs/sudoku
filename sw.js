@@ -2,7 +2,7 @@
  * 缓存应用外壳：首屏资源离线可用；API 不缓存（动态数据），断网时游戏核心本地可玩。
  * 版本统一：CACHE 名含版本（发版时 bump 一次），资源 ?v= 从 index.html 动态解析，避免与页面引用不同步。
  */
-const CACHE = 'sudoku-shell-v41';
+const CACHE = 'sudoku-shell-v42';
 
 // 从 index.html 解析当前资源版本号（与页面引用保持一致，免去多处硬编码）
 function buildAssets() {
@@ -12,6 +12,7 @@ function buildAssets() {
       const q = re => { const m = html.match(re); return m ? m[1] : ''; };
       return [
         '/', '/index.html', '/manifest.json',
+        '/games/pasture/', '/games/pasture/index.html', '/games/pasture/game.html',
         '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png',
         '/sudoku-storage.js?v=' + q(/sudoku-storage\.js\?v=([\d]+)/),
         '/sudoku.css?v=' + q(/sudoku\.css\?v=([\d]+)/),
@@ -48,16 +49,19 @@ self.addEventListener('fetch', e => {
   if (url.pathname.startsWith('/api/')) return;             // API 走网络，不缓存动态数据
   if (e.request.method !== 'GET') return;
 
-  // 导航：网络优先，离线回退缓存外壳
+  // 导航按页面分别缓存，保证各游戏离线时返回自己的页面。
   if (e.request.mode === 'navigate') {
+    const pageKey = url.pathname === '/index.html' ? '/' : url.pathname;
     e.respondWith(
       fetch(e.request)
-        .then(res => {
-          const cp = res.clone();
-          caches.open(CACHE).then(c => c.put('/', cp));
+        .then(async res => {
+          if (res.ok) {
+            const cache = await caches.open(CACHE);
+            await cache.put(pageKey, res.clone());
+          }
           return res;
         })
-        .catch(() => caches.match('/'))
+        .catch(async () => (await caches.match(pageKey)) || Response.error())
     );
     return;
   }
