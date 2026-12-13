@@ -2,7 +2,7 @@
  * 缓存应用外壳：首屏资源离线可用；API 不缓存（动态数据），断网时游戏核心本地可玩。
  * 版本统一：CACHE 名含版本（发版时 bump 一次），资源 ?v= 从 index.html 动态解析，避免与页面引用不同步。
  */
-const CACHE = 'sudoku-shell-v45';
+const CACHE = 'sudoku-shell-v46';
 
 // 从 index.html 解析当前资源版本号（与页面引用保持一致，免去多处硬编码）
 function buildAssets() {
@@ -14,7 +14,7 @@ function buildAssets() {
         '/', '/index.html', '/manifest.json',
         '/games/pasture/', '/games/pasture/index.html', '/games/pasture/game.html',
         '/games/goose/', '/games/goose/index.html', '/games/goose/game.html',
-        '/games/goose/assets/goose-BFzBOAcV.svg', '/games/goose/assets/index-CjQnp2MW.js',
+        '/games/goose/assets/goose-BFzBOAcV.svg', '/games/goose/assets/index-DHWImTS5.js',
         '/games/goose/assets/index-CvSAVTwW.css',
         '/games/orchard/', '/games/orchard/index.html', '/games/orchard/game.html',
         ...[
