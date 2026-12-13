@@ -187,6 +187,19 @@ test('拉取旧云端不会覆盖离线填写和擦除，上传后清除待同�
   }
 });
 
+test('拉取同一棋盘保留本机复盘次数，云端换盘后不沿用旧次数', async () => {
+  for (const value of [1, 2]) {
+    const local = { ...board(1), pending: false, hintCount: 2, errorCount: 4 };
+    const rt = runtime({ 1: local }, { 1: { ...cloud(value), seconds: 15, revision: 2 } });
+    await rt.sync();
+    const latest = rt.context.saved.boards[1];
+    assert.equal(latest.seconds, 15);
+    assert.equal(latest.hintCount, value === 1 ? 2 : 0);
+    assert.equal(latest.errorCount, value === 1 ? 4 : 0);
+    assert.equal(rt.calls.length, 0);
+  }
+});
+
 test('干净本地存档可接受云端新版本', async () => {
   const local = board(1);
   local.pending = false;

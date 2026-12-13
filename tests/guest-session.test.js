@@ -70,6 +70,22 @@ test('游客能在当前页面通关解锁、切关并保留棋盘笔记，刷�
   assert.equal(refreshed.run('JSON.stringify(board) === JSON.stringify(DATA[0].c.split(\'\').map(Number))'), true);
 });
 
+test('复盘次数随账号和关卡保存，重开清零，游客只在当前页保留', () => {
+  const raw = memoryStorage();
+  const rt = gameRuntime(raw);
+  rt.run('hintCount = 1; errorCount = 3; saveGame(); loadLevel(2); loadLevel(1);');
+  assert.equal(rt.run('hintCount + ":" + errorCount'), '1:3');
+  assert.equal(gameRuntime(raw).run('errorCount'), 0);
+  rt.run('currentUser = { id: 12 }; activateUserStorage(currentUser); hintCount = 2; errorCount = 4; saveGame(); loadLevel(2);');
+  assert.equal(rt.run('hintCount + errorCount'), 0);
+  rt.run('loadLevel(1);');
+  const refreshed = gameRuntime(raw);
+  refreshed.run('currentUser = { id: 12 }; activateUserStorage(currentUser);');
+  assert.match(refreshed.run('reviewLine(30)'), /提示 2 次 · 冲突 4 次/);
+  refreshed.run('loadLevel(1, true); loadLevel(1);');
+  assert.equal(refreshed.run('hintCount + errorCount'), 0);
+});
+
 test('已有第17关游客存档在启动时移除，保留令牌、主题和音效', () => {
   const raw = memoryStorage();
   raw.setItem('quiet-sudoku', JSON.stringify({ level: 17, unlocked: 17, completed: [1, 2], best: { 1: 20 } }));

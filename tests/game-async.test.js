@@ -140,6 +140,56 @@ test('每日加载和回顾请求迟到时不替换已切换的棋盘', async ()
   }
 });
 
+test('每日复盘仅恢复当天的次数，重新开始会清零', async () => {
+  const { ctx } = game(true);
+  let date = ctx.dailySavedDate;
+  ctx.respond = () => ({ date, cells: '0'.repeat(81) });
+  ctx.dailyStore.read = () => ctx.dailySave || {};
+  ctx.errorCount = 4; ctx.saveDailyLocal();
+  ctx.loadLevel(1); await ctx.loadDaily();
+  assert.equal(ctx.errorCount, 4);
+  await ctx.loadDaily(true);
+  assert.equal(ctx.dailySave.errorCount, 0);
+  ctx.errorCount = 1; ctx.saveDailyLocal();
+  date = '2026-12-14'; await ctx.loadDaily();
+  assert.equal(ctx.errorCount, 0);
+});
+
+test('快速对局重玩生成新题并重置计时和复盘，返回闯关才恢复普通棋盘', () => {
+  const { ctx, $, solved } = game();
+  let puzzles = 0;
+  ctx.makePuzzle = () => ({ cells: [++puzzles, ...Array(80).fill(0)], solution: solved });
+  vm.runInContext(section('  function startQuick()', '  // ===== 个人主页'), ctx);
+  ctx.startQuick(); ctx.hintCount = 4; ctx.seconds = 30;
+  ctx.quickWin(30); $('modal-replay').onclick();
+  assert.equal(puzzles, 2);
+  assert.equal(ctx.quickMode, true);
+  assert.equal(ctx.board[0], 2);
+  assert.equal(ctx.seconds + ctx.hintCount, 0);
+  ctx.quickWin(15); $('modal-next').onclick();
+  assert.equal(ctx.quickMode, false);
+  assert.equal(ctx.level, 1);
+});
+
+test('切关、切换好友榜与周期后，旧榜单成功或失败都不能覆盖最新结果', async () => {
+  const list = {}, intro = {}, requests = [];
+  const ctx = vm.createContext({
+    $: id => id === 'leader-list' ? list : intro, avatarHtml: () => '', currentUser: { id: 7 },
+    level: 1, leaderPeriod: 'all', leaderScope: 'all',
+    apiCall: route => { const d = deferred(); requests.push({ ...d, route }); return d.promise; }
+  });
+  vm.runInContext(section('  // ===== 排行榜', '  function setLeaderScope('), ctx);
+  const old = ctx.loadLeaderboard();
+  ctx.level = 2; ctx.leaderScope = 'friends'; ctx.leaderPeriod = 'week';
+  const stale = ctx.loadLeaderboard(), latest = ctx.loadLeaderboard();
+  assert.match(requests[2].route, /leaderboard\/friends&level=2.*period=week/);
+  requests[2].resolve({ ranking: [{ id: 7, username: '新榜', best: 60 }] }); await latest;
+  requests[1].resolve({ ranking: [] }); await stale;
+  requests[0].resolve(Promise.reject(new Error('旧请求超时'))); await old;
+  assert.match(list.innerHTML, /新榜/);
+  assert.match(intro.textContent, /第 2 关.*本周.*好友/);
+});
+
 test('切关后旧开局响应不覆盖新尝试编号', async () => {
   const old = deferred(), next = deferred(); let count = 0;
   const ctx = vm.createContext({ currentUser: {}, quickMode: false, dailyMode: false, level: 1, apiCall: () => (++count === 1 ? old.promise : next.promise) });
