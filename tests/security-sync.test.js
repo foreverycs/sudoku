@@ -137,9 +137,9 @@ test('每日题面不返回答案，客户端只在服务端确认后完成', ()
   const getter = daily.slice(daily.indexOf('function daily_get()'), daily.indexOf('function daily_history()'));
   assert.doesNotMatch(getter, /\['answer'\]/);
   assert.doesNotMatch(js, /d\.answer/);
-  const submit = section('  async function settleDaily(', '  // ===== 成绩分享');
-  assert.ok(submit.indexOf("await apiCall('daily/complete'") < submit.indexOf('dailyWin();'));
-  assert.match(submit, /catch \(e\).*每日挑战未确认完成/);
+  const submit = section('  async function settleComplete(', '  let syncState =');
+  assert.match(submit, /await apiCall\('daily\/complete'[\s\S]+win\(d\)/);
+  assert.match(submit, /每日挑战未确认完成/);
   assert.match(read('api/index.php'), /daily_complete'.*20, 60/);
 });
 
@@ -195,6 +195,43 @@ test('干净本地存档可接受云端新版本', async () => {
   await rt.sync();
   assert.equal(rt.context.saved.boards[1].cells[0], 2);
   assert.equal(rt.calls.length, 0);
+});
+
+test('等待统计时上传已完成，旧拉取不能回退版本或重复上传新建存档', async () => {
+  for (const remote of [{ 1: cloud(1) }, {}]) {
+    const stats = deferred(), started = deferred();
+    const rt = runtime({});
+    rt.context.apiCall = async (route, method, payload) => {
+      if (route === 'progress') return { progress: remote };
+      if (route === 'me/stats') { started.resolve(); return stats.promise; }
+      rt.calls.push(payload);
+      return { revision: 2 };
+    };
+    const pulling = rt.sync();
+    await started.promise;
+    rt.context.saved.boards[1] = board(5, remote[1] ? 1 : 0);
+    await rt.push(1);
+    stats.resolve({ completedLevels: [], bestByLevel: {} });
+    await pulling;
+    const latest = rt.context.saved.boards[1];
+    assert.equal(latest.revision, 2);
+    assert.equal(latest.cells[0], 5);
+    assert.equal(latest.pending, false);
+    assert.equal(rt.calls.length, 1);
+  }
+});
+
+test('同步期间切到另一关并开始填写，其他关卡的更新不要求重载当前对局', async () => {
+  const stats = deferred();
+  const rt = runtime({}, { 1: cloud(1) }, undefined, stats.promise);
+  rt.context.unlocked = 2;
+  const pulling = rt.sync();
+  rt.context.level = 2;
+  rt.context.saved.boards[2] = board(4, 0);
+  stats.resolve({ completedLevels: [1], unlocked: 2, bestByLevel: {} });
+  assert.equal(await pulling, false);
+  assert.equal(rt.context.saved.boards[1].cells[0], 1);
+  assert.equal(rt.context.saved.boards[2].cells[0], 4);
 });
 
 test('旧版没有 pending 标记的离线存档按更新时间保护', async () => {
@@ -277,16 +314,16 @@ function dailyRuntime(responder) {
   let wins = 0;
   const messages = [];
   const context = vm.createContext({
-    dailyReview: false, dailyMode: true, dailySavedDate: '2026-11-21', saveKey: 'user-12',
+    dailyReview: false, dailyMode: true, quickMode: false, level: 1, scoreState: {},
     board: Array(81).fill(1), seconds: 10, dailyAttemptKey: 'attempt', dailyAttemptStartP: null,
-    dailyData: {}, currentUser: { id: 12 }, shareCtx: null, playAcc: 10000, playStart: 1,
+    dailyData: {}, currentUser: { id: 12 }, shareCtx: null, playAcc: 10000, playStart: 1, timerId: 1,
     cellsToStr: cells => cells.join(''), apiCall: responder,
     ensureAttemptStarted: async () => 'attempt',
-    $: () => ({}), fmt: String, say: msg => messages.push(msg), saveDailyLocal() {},
+    $: () => ({}), fmt: String, say: msg => messages.push(msg), clearInterval() {},
     sfx() {}, dailyWin() { wins++; }, updateUserUI() {}, renderLevelCard() {},
     renderModalGain() {}, loadAchievements() {}, loadDailyCard() {}, toast() {}
   });
-  vm.runInContext(section('  let dailySubmitting = false;', '  // ===== 成绩分享'), context);
+  vm.runInContext(section('  function win(', '  function say(') + section('  async function settleComplete(', '  let syncState ='), context);
   return { context, messages, wins: () => wins };
 }
 
@@ -296,11 +333,11 @@ test('每日验证失败不会弹出成功或停止计时，且允许修正后�
     if (++attempts === 1) throw new Error('棋盘验证失败');
     return { seconds: 20, exp: 40, level: 1 };
   });
-  await rt.context.settleDaily(10);
+  await rt.context.settleComplete(10);
   assert.equal(rt.wins(), 0);
   assert.equal(rt.context.playStart, 1);
   assert.match(rt.messages[0], /棋盘验证失败/);
-  await rt.context.settleDaily(10);
+  await rt.context.settleComplete(10);
   assert.equal(rt.wins(), 1);
   assert.equal(rt.context.seconds, 20);
   assert.equal(rt.context.dailyAttemptKey, '');
@@ -309,8 +346,8 @@ test('每日验证失败不会弹出成功或停止计时，且允许修正后�
 test('每日提交期间禁止重复请求，切换关卡后忽略迟到成功响应', async () => {
   let resolve, calls = 0;
   const rt = dailyRuntime(() => { calls++; return new Promise(r => { resolve = r; }); });
-  const first = rt.context.settleDaily(10);
-  await rt.context.settleDaily(10);
+  const first = rt.context.settleComplete(10);
+  await rt.context.settleComplete(10);
   assert.equal(calls, 1);
   rt.context.dailyMode = false;
   resolve({ seconds: 20 });

@@ -66,7 +66,7 @@
     <span id="sync-status" role="status" aria-live="polite">游客试玩，进度仅保留在本页</span>
     <button id="sync-retry" type="button" hidden>重试同步</button>
   </div>
-  <div class="message" id="message"></div>
+  <div class="message"><span id="message" role="status"></span> <button class="control" id="score-retry" type="button" hidden>重试提交成绩</button></div>
 </section>
 <aside class="side">
   <div class="daily-card" id="daily-card">
@@ -293,6 +293,6 @@
 </div>
 <div class="toasts" id="toasts"></div>
 <script src="sudoku-data.js?v=18"></script>
-<script src="sudoku.js?v=57"></script>
+<script src="sudoku.js?v=58"></script>
 </body>
 </html>

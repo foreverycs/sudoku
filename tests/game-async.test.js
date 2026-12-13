@@ -7,6 +7,139 @@ const source = fs.readFileSync(require('node:path').join(__dirname, '..', 'sudok
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 
+// 使用页面的实际事件处理、计时和结算逻辑，只替换时钟、网络和界面渲染。
+function game(daily = false) {
+  const elements = {}, calls = [], messages = [];
+  const $ = id => elements[id] ||= { hidden: id === 'score-retry', style: {}, classList: { add() {}, remove() {} }, addEventListener() {} };
+  const solved = Array.from({ length: 81 }, (_, i) => (Math.floor(i / 9) * 3 + Math.floor(i / 27) + i % 9) % 9 + 1);
+  const ctx = vm.createContext({
+    $, currentUser: { id: 1 }, saveKey: 'account', N: 100, level: 1, unlocked: 2, completed: new Set(), best: {},
+    saved: { boards: {} }, DATA: [{ c: '0'.repeat(81) }, { c: '0'.repeat(81) }],
+    clamp: (x, min, max) => Math.min(max, Math.max(min, x)), syncStateForUser: () => ({}),
+    dailyMode: daily, dailyReview: false, dailySavedDate: daily ? '2026-12-13' : '', dailyData: {}, quickMode: false,
+    dailyStore: { read: () => ({}), write: value => { ctx.dailySave = value; } },
+    board: solved.slice(), given: Array(81).fill(false), notes: Array.from({ length: 81 }, () => new Set()),
+    history: [], redoStack: [], selected: 80, autoNotes: false, noteMode: false, challenge: false, hintCount: 0, errorCount: 0,
+    seconds: 12, timerId: 1, playStart: 88000, playAcc: 0, Date: { now: () => 100000 },
+    clearInterval() {}, setInterval: () => 1, fmt: String, cellsToStr: a => a.join(''),
+    document: { body: { classList: { add() {}, remove() {} } }, querySelector: () => null },
+    apiCall: async (route, method, data) => {
+      calls.push({ route, data });
+      if (route.endsWith('/start')) return { attempt_key: 'same-attempt' };
+      return ctx.respond(route, data);
+    },
+    say: message => messages.push(message), sfx() {}, updateUserUI() {}, renderLevelCard() {}, loadAchievements() {},
+    renderModalGain() {}, toast() {}, loadLeaderboard() {}, persist() {}, queuePush() {}, render() {}
+  });
+  vm.runInContext([
+    section("  let attemptKey = ''", '  const $ = id'), section('  function saveGame()', '  function render()'),
+    section('  function duplicate(', '  function say('), section("  $('restart').onclick", "  $('erase').onclick"),
+    section("  const overlay = $('overlay')", '  // 输入控件'),
+    section('  function saveDailyLocal()', '  // ===== 成绩分享'),
+    section('  async function settleComplete(', '  let syncState =')
+  ].join('\n'), ctx);
+  ctx.loadDailyCard = ctx.updateDailyCard = () => {};
+  return { ctx, $, calls, messages, solved, submissions: () => calls.filter(c => c.route.endsWith('/complete')) };
+}
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const score = { seconds: 15, bestSeconds: 15, exp: 60, level: 2, expGain: 20 };
+
+for (const daily of [false, true]) {
+  const mode = daily ? '每日挑战' : '普通关卡';
+  test(mode + '：验证期间连续纠错，只补交最后一份完整棋盘，统一官方用时', async () => {
+    const { ctx, $, submissions, solved } = game(daily);
+    const wait = deferred();
+    ctx.respond = async () => {
+      if (submissions().length > 1) return score;
+      await wait.promise;
+      throw Object.assign(new Error('棋盘验证失败'), { status: 400 });
+    };
+    ctx.enter(solved[79]); await tick();
+    ctx.enter(solved[78]); ctx.enter(solved[80]);
+    assert.equal(submissions().length, 1);
+    wait.resolve(); await tick();
+    assert.equal(submissions().length, 2);
+    assert.equal(submissions()[1].route, daily ? 'daily/complete' : 'game/complete');
+    assert.equal(submissions()[1].data.cells, solved.join(''));
+    assert.equal(submissions()[1].data.attempt_key, submissions()[0].data.attempt_key);
+    assert.equal(ctx.timerId, null);
+    assert.equal($('modal-time').textContent, '15');
+    assert.equal($('timer').textContent, '15');
+    assert.equal((daily ? ctx.dailySave : ctx.saved.boards[1]).seconds, 15);
+  });
+
+  test(mode + '：断网后手动重试成绩，沿用原编号且只结算一次', async () => {
+    const { ctx, $, calls, submissions } = game(daily);
+    ctx.respond = async () => { throw new Error('网络异常'); };
+    ctx.checkComplete(); await tick();
+    assert.equal($('score-retry').hidden, false);
+    assert.ok(ctx.timerId);
+    ctx.respond = async () => score;
+    $('score-retry').onclick(); $('score-retry').onclick(); await tick();
+    assert.equal(submissions().length, 2);
+    assert.equal(calls.filter(c => c.route.endsWith('/start')).length, 1);
+    assert.equal(submissions()[1].data.attempt_key, 'same-attempt');
+    assert.equal($('score-retry').hidden, true);
+    assert.equal(ctx.timerId, null);
+  });
+}
+
+test('普通关卡完成时弹窗、存档与停表时间都使用服务端确认值', async () => {
+  const { ctx, $ } = game();
+  ctx.respond = async () => score;
+  ctx.checkComplete(); await tick();
+  assert.equal($('modal-time').textContent, '15');
+  assert.equal($('timer').textContent, '15');
+  assert.equal(ctx.saved.boards[1].seconds, 15);
+  assert.equal(ctx.shareCtx.seconds, 15);
+});
+
+test('从计时中的关卡切换到新关卡，返回前台也要等首次操作才计时', () => {
+  const { ctx } = game();
+  ctx.loadLevel(2); ctx.resumeTimer();
+  assert.equal(ctx.timerId, null);
+  assert.equal(ctx.playStart, 0);
+  ctx.selected = 0; ctx.enter(1);
+  assert.ok(ctx.playStart);
+});
+
+test('重新开始和完成后重玩保留当前云端版本及未解决的冲突', () => {
+  for (const button of ['restart', 'modal-replay']) {
+    const { ctx, $ } = game();
+    ctx.saved.boards[1] = { cells: ctx.board.slice(), seconds: 12, revision: 7, conflicted: true };
+    $(button).onclick();
+    ctx.saveGame();
+    const fresh = ctx.saved.boards[1];
+    assert.equal(fresh.revision, 7);
+    assert.equal(fresh.conflicted, true);
+    assert.equal(fresh.pending, true);
+    assert.ok(fresh.cells.every(n => !n));
+    assert.equal(fresh.seconds, 0);
+  }
+});
+
+test('重做最后一步填满棋盘时自动结算', async () => {
+  const { ctx, submissions } = game();
+  ctx.respond = async () => score;
+  ctx.redoStack.push(ctx.snapshot()); ctx.board[80] = 0;
+  ctx.redoMove(); await tick();
+  assert.equal(submissions().length, 1);
+  assert.equal(ctx.timerId, null);
+});
+
+test('每日加载和回顾请求迟到时不替换已切换的棋盘', async () => {
+  for (const review of [true, false]) {
+    const { ctx } = game();
+    const wait = deferred(); ctx.respond = () => wait.promise;
+    const loading = review ? ctx.reviewDailyPuzzle('2026-12-10') : ctx.loadDaily();
+    ctx.loadLevel(2);
+    wait.resolve({ date: '2026-12-13', cells: '5'.repeat(81) }); await loading;
+    assert.equal(ctx.dailyMode, false);
+    assert.equal(ctx.board[0], 0);
+  }
+});
+
 test('切关后旧开局响应不覆盖新尝试编号', async () => {
   const old = deferred(), next = deferred(); let count = 0;
   const ctx = vm.createContext({ currentUser: {}, quickMode: false, dailyMode: false, level: 1, apiCall: () => (++count === 1 ? old.promise : next.promise) });
@@ -38,17 +171,19 @@ test('提示返回时使用原始格子，切关后不修改棋盘', async () =>
 });
 
 test('旧结算响应不影响新关卡且不阻止新关卡提交', async () => {
-  const a = deferred(), b = deferred(), calls = []; let wins = 0;
-  const ctx = vm.createContext({ gameGeneration: 1, currentUser: {}, level: 1, board: Array(81).fill(1), attemptKey: 'key', cellsToStr: x => x.join(''),
-    apiCall: (...args) => { calls.push(args); return calls.length === 1 ? a.promise : b.promise; },
-    win: () => wins++, renderModalGain() {}, updateUserUI() {}, renderLevelCard() {}, loadAchievements() {}, say() {}, sfx() {}, toast() {} });
-  vm.runInContext(section('  let levelSubmitting = null', '  // 每个账号/关卡串行上传'), ctx);
+  const { ctx, submissions, solved } = game();
+  const a = deferred(), b = deferred();
+  ctx.respond = (route, data) => data.level === 1 ? a.promise : b.promise;
   const first = ctx.settleComplete(1);
-  ctx.gameGeneration++; ctx.level = 2;
+  await tick();
+  ctx.loadLevel(2); ctx.board = solved.slice();
   const second = ctx.settleComplete(2);
-  a.resolve({}); await first;
-  assert.equal(wins, 0);
-  b.resolve({}); await second;
-  assert.equal(wins, 1);
-  assert.equal(calls[1][2].level, 2);
+  await tick();
+  assert.deepEqual(submissions().map(c => c.data.level), [1, 2]);
+  a.resolve(score); await first;
+  assert.equal(ctx.completed.size, 0);
+  assert.equal(ctx.currentUser.exp, undefined);
+  b.resolve(score); await second;
+  assert.deepEqual([...ctx.completed], [2]);
+  assert.equal(ctx.currentUser.exp, score.exp);
 });

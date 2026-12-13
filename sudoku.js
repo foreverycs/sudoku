@@ -72,27 +72,33 @@
   // 服务端尝试（幂等结算）：首次操作时调用 game/start 拿 attempt_key
   let attemptKey = '';
   let attemptStartP = null;
+  let dailyAttemptKey = '';
+  let dailyAttemptStartP = null;
   let gameGeneration = 0;
+  let scoreState = {};
   function resetGameAttempt() {
     gameGeneration++;
     attemptKey = ''; attemptStartP = null;
+    dailyAttemptKey = ''; dailyAttemptStartP = null;
+    scoreState = {};
   }
-  let dailyAttemptKey = '';
-  let dailyAttemptStartP = null;
   function ensureAttemptStarted() {
-    if (!currentUser || quickMode) return Promise.resolve(null);
+    if (!currentUser || quickMode || scoreState.result) return Promise.resolve(null);
+    const generation = gameGeneration, owner = currentUser, startLevel = level;
     if (dailyMode) {
       if (dailyAttemptKey) return Promise.resolve(dailyAttemptKey);
       if (!dailyAttemptStartP) {
         dailyAttemptStartP = apiCall('daily/start', 'POST', {})
-          .then(d => { dailyAttemptKey = d.attempt_key; return dailyAttemptKey; })
-          .catch(e => { dailyAttemptStartP = null; throw e; });
+          .then(d => {
+            if (generation !== gameGeneration || owner !== currentUser) return null;
+            dailyAttemptKey = d.attempt_key; return dailyAttemptKey;
+          })
+          .catch(e => { if (generation === gameGeneration && owner === currentUser) dailyAttemptStartP = null; throw e; });
       }
       return dailyAttemptStartP;
     }
     if (attemptKey) return Promise.resolve(attemptKey);
     if (!attemptStartP) {
-      const generation = gameGeneration, owner = currentUser, startLevel = level;
       attemptStartP = apiCall('game/start', 'POST', { level })
         .then(d => {
           if (generation !== gameGeneration || owner !== currentUser || startLevel !== level) return null;
@@ -185,13 +191,13 @@
     queuePush();
   }
 
-  function loadLevel(l) {
+  function loadLevel(l, restart = false) {
+    clearInterval(timerId); timerId = null;
     document.body.classList.remove('daily-review-mode');
     dailyMode = false; dailyData = null; dailyDone = false; dailySavedDate = '';
     dailyReview = false;
     quickMode = false;
     resetGameAttempt(); // 新关卡重置服务端尝试
-    dailyAttemptKey = ''; dailyAttemptStartP = null;
     $('modal-title').textContent = '恭喜完成本关！';
     $('modal-replay').style.display = '';
     $('modal-share').style.display = 'none';
@@ -200,7 +206,7 @@
     const d = DATA[level - 1];
     const clue = d ? d.c.split('').map(Number) : [];
     solution = [];
-    const st = saved.boards ? saved.boards[level] : null;
+    const st = !restart && saved.boards ? saved.boards[level] : null;
     const cb = st && st.cells;
     board = (Array.isArray(cb) && cb.length === 81 && cb.every(x => x >= 0 && x <= 9)) ? cb.slice() : clue.slice();
     given = clue.map(x => x > 0);
@@ -211,7 +217,9 @@
     seconds = Math.min(1e5, Math.max(0, (st && st.seconds) | 0));
     noteMode = false;
     $('notes').classList.remove('active');
-    persist(); render();
+    // 重开也沿用上次同步版本和冲突标记，只重置棋盘内容与用时。
+    if (restart) saveGame(); else persist();
+    render();
     // 进入关卡不立即计时，首次操作（填数）才开始
     playAcc = seconds * 1000;
     playStart = 0;
@@ -245,6 +253,7 @@
   }
 
   function render() {
+    $('score-retry').hidden = !scoreState.retry || board.includes(0);
     if (quickMode) {
       $('level-top').textContent = '快速';
       $('title').textContent = '快速对局';
@@ -384,12 +393,11 @@
 
   function checkComplete() {
     if (!board.every(x => x >= 1 && x <= 9)) return false;
-    if (dailyMode) settleDaily(seconds);
-    else if (quickMode) {
+    if (quickMode) {
       if (board.every((value, i) => value === solution[i])) win();
       else say('棋盘有误，请检查后再试');
     } else if (currentUser) settleComplete(seconds);
-    else if (board.every((value, i) => !duplicate(i, value))) win();
+    else if (!dailyMode && board.every((value, i) => !duplicate(i, value))) win();
     else say('棋盘有误，请检查后再试');
     return true;
   }
@@ -452,6 +460,7 @@
     if (!h) { say('暂无可重做操作'); return; }
     history.push(snapshot());
     applySnapshot(h);
+    checkComplete();
   }
 
   function reviewLine(t) {
@@ -462,18 +471,21 @@
 
   function win(result) {
     sfx('win');
-    if (quickMode) { updateTimer(); const t = seconds; clearInterval(timerId); timerId = null; playStart = 0; quickWin(t); return; }
+    // 账号成绩以服务端用时停表，弹窗、分享、存档都读取同一个秒数。
+    if (result) seconds = result.seconds;
+    else updateTimer();
+    clearInterval(timerId); timerId = null;
+    playStart = 0; playAcc = seconds * 1000;
+    $('timer').textContent = fmt(seconds);
+    if (quickMode) { quickWin(seconds); return; }
     if (dailyMode) { dailyWin(); return; }
-    updateTimer();
     completed.add(level);
     unlocked = Math.max(unlocked, Math.min(N, level + 1));
-    const t = result ? result.seconds : seconds, prev = best[level];
+    const t = seconds, prev = best[level];
     const isRecord = result ? !!result.isRecord : !prev || t < prev;
     if (result) { if (result.bestSeconds) best[level] = result.bestSeconds; }
     else if (isRecord) best[level] = t;
     saveGame();
-    clearInterval(timerId); timerId = null;
-    playStart = 0; // 完成停表
     $('modal-time').textContent = fmt(t);
     $('modal-best').textContent = result && result.usedHint ? '提示局不计入最佳' : isRecord ? '新纪录！' : fmt(result ? result.bestSeconds : prev);
     $('modal-review').textContent = reviewLine(t);
@@ -527,10 +539,8 @@
   $('redo').onclick = redoMove;
   $('restart').onclick = () => {
     if (quickMode) { startQuick(); say('已重新生成快速对局'); return; }
-    if (dailyMode) { dailyStore.write({}); loadDaily(); say('今日挑战已重新开始'); return; }
-    if (saved.boards) delete saved.boards[level];
-    clearInterval(timerId); timerId = null; playAcc = 0; playStart = 0;
-    loadLevel(level);
+    if (dailyMode) { loadDaily(true); return; }
+    loadLevel(level, true);
     say('已重新开始第 ' + level + ' 关');
   };
   $('erase').onclick = erase;
@@ -580,7 +590,7 @@
   // 弹窗按钮
   const overlay = $('overlay');
   $('modal-next').onclick = () => { overlay.classList.remove('show'); if (quickMode) { loadLevel(level); return; } if (dailyMode) { loadLevel(level); return; } if (level < N) loadLevel(level + 1); else say('已是最后一关'); };
-  $('modal-replay').onclick = () => { overlay.classList.remove('show'); if (quickMode) { loadLevel(level); return; } if (dailyMode) { loadLevel(level); return; } if (saved.boards) delete saved.boards[level]; loadLevel(level); };
+  $('modal-replay').onclick = () => { overlay.classList.remove('show'); loadLevel(level, !quickMode && !dailyMode); };
   overlay.addEventListener('click', e => { if (e.target === overlay) overlay.classList.remove('show'); });
 
   // 输入控件与所有弹窗独立处理键盘，避免输入账号信息时修改棋盘。
@@ -867,35 +877,42 @@
     dailyStore.write(ls);
   }
 
-  function updateDailyCard() {
+  function updateDailyCard(data = dailyData, done = dailyDone) {
     const badge = $('daily-badge'), dateEl = $('daily-date'), streakEl = $('daily-streak'), btn = $('daily-btn');
-    if (!dailyData) return;
-    if (dateEl) dateEl.textContent = dailyData.date;
-    const solved = !!(dailyData.solved || dailyDone);
+    if (!data) return;
+    if (dateEl) dateEl.textContent = data.date;
+    const solved = !!(data.solved || done);
     if (badge) { badge.textContent = solved ? '已完成' : '未完成'; badge.classList.toggle('done', solved); }
     if (btn) btn.textContent = solved ? '今日已完成 · 重玩不计分' : '开始今日挑战';
-    if (streakEl) streakEl.textContent = '🔥 连胜 ' + (dailyData.streak || 0) + ' 天';
+    if (streakEl) streakEl.textContent = '🔥 连胜 ' + (data.streak || 0) + ' 天';
+    const notice = $('daily-reminder');
+    if (notice) notice.textContent = (solved ? '今日已完成' : '今日尚未完成') + ' · 当前连胜 ' + (data.streak || 0) + ' 天';
   }
 
   // 轻量拉取：仅刷新侧边栏卡片状态（不进棋盘）
   async function loadDailyCard() {
     if (!currentUser) return;
+    const owner = currentUser;
     try {
-      dailyData = await apiCall('daily', 'GET');
-      dailyDone = !!dailyData.solved;
-      updateDailyCard();
-      const notice = $('daily-reminder');
-      if (notice) notice.textContent = dailyDone ? '今日已完成 · 当前连胜 ' + (dailyData.streak || 0) + ' 天' : '今日尚未完成 · 当前连胜 ' + (dailyData.streak || 0) + ' 天';
+      const data = await apiCall('daily', 'GET');
+      if (owner === currentUser && !dailyMode) updateDailyCard(data, false);
     } catch (e) { /* 网络忽略，卡片保持默认 */ }
   }
 
+  // 题面和历史回顾共用导航顺序；请求失败时原对局仍可继续。
+  let dailyLoadId = 0;
+  function beginDailyLoad() {
+    const id = ++dailyLoadId, generation = gameGeneration, owner = currentUser;
+    return () => id === dailyLoadId && generation === gameGeneration && owner === currentUser;
+  }
+
   // 进入今日挑战：复用棋盘，题面来自每日接口，不写 saved.boards
-  async function loadDaily() {
+  async function loadDaily(restart = false) {
     if (!currentUser) { say('请先登录后参加今日挑战'); openAuth('login'); return; }
-    resetGameAttempt();
-    dailyAttemptKey = ''; dailyAttemptStartP = null;
+    const active = beginDailyLoad();
     try {
       const d = await apiCall('daily', 'GET');
+      if (!active()) return;
       resetGameAttempt();
       dailyReview = false;
       document.body.classList.remove('daily-review-mode');
@@ -908,7 +925,7 @@
       solution = [];
       const clue = (d.cells || '').split('').map(Number);
       given = clue.map(x => x > 0);
-      const ls = dailyStore.read();
+      const ls = restart ? null : dailyStore.read();
       const sd = (ls && ls.date === d.date && Array.isArray(ls.board) && ls.board.length === 81) ? ls : null;
       board = sd ? sd.board.slice() : clue.slice();
       notes = Array.from({ length: 81 }, (_, i) => new Set(sd && Array.isArray(sd.notes && sd.notes[i]) ? sd.notes[i].filter(x => x >= 1 && x <= 9) : []));
@@ -917,22 +934,25 @@
       redoStack = []; hintCount = 0; errorCount = 0;
       $('notes').classList.remove('active');
       playAcc = seconds * 1000; playStart = 0;
+      if (restart) saveDailyLocal();
       updateTimer();
       render();
       updateDailyCard();
-      if (d.solved) say('今日挑战已完成，用时 ' + fmt(d.solved.seconds));
+      if (restart) say('今日挑战已重新开始');
+      else if (d.solved) say('今日挑战已完成，用时 ' + fmt(d.solved.seconds));
       else say('今日挑战：每天全球同题，完成后计经验');
     } catch (e) {
-      say('今日挑战加载失败：' + (e.message || '网络异常'));
+      if (active()) say('今日挑战加载失败：' + (e.message || '网络异常'));
     }
   }
 
   async function reviewDailyPuzzle(date) {
     if (!currentUser) { say('登录后可回顾每日题目'); return; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
-    resetGameAttempt();
+    const active = beginDailyLoad();
     try {
       const d = await apiCall('daily/puzzle&date=' + encodeURIComponent(date), 'GET');
+      if (!active()) return;
       resetGameAttempt();
       dailyData = { date: date, solved: true };
       dailyMode = true; dailyReview = true; quickMode = false; dailyDone = true;
@@ -953,15 +973,13 @@
       say(date + ' · 只读回顾，不计时、不计分');
       const bd = document.querySelector('.board');
       if (bd && bd.scrollIntoView) bd.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    } catch (e) { say('题目回顾失败：' + e.message); }
+    } catch (e) { if (active()) say('题目回顾失败：' + e.message); }
   }
 
-  async function dailyWin() {
-    updateTimer();
+  function dailyWin() {
     const t = seconds;
     dailyDone = true;
     saveDailyLocal();
-    clearInterval(timerId); timerId = null; playStart = 0; // 完成停表
     $('modal-title').textContent = '今日挑战完成！';
     $('modal-replay').style.display = 'none';
     $('modal-next').textContent = '返回闯关 ›';
@@ -975,48 +993,6 @@
     $('overlay').classList.add('show');
     render();
     updateDailyCard();
-  }
-
-  let dailySubmitting = false;
-  async function settleDaily(clientSeconds) {
-    if (dailySubmitting || dailyReview) return;
-    dailySubmitting = true;
-    const submittedBoard = cellsToStr(board), submittedDate = dailySavedDate, submittedKey = saveKey;
-    try {
-      let key = dailyAttemptKey;
-      if (!key) { try { key = await ensureAttemptStarted(); } catch (e) { /* 启动失败 */ } }
-      if (!key) { say('每日挑战计时启动失败，成绩未提交'); return; }
-      const d = await apiCall('daily/complete', 'POST', { seconds: clientSeconds, cells: submittedBoard, attempt_key: key });
-      if (!dailyMode || dailyReview || dailySavedDate !== submittedDate || saveKey !== submittedKey || cellsToStr(board) !== submittedBoard) return;
-      if (d.seconds) {
-        seconds = d.seconds;
-        playAcc = seconds * 1000; playStart = 0;
-        $('modal-time').textContent = fmt(seconds);
-        shareCtx = { mode: 'daily', seconds, isRecord: false };
-        saveDailyLocal();
-      }
-      sfx('win');
-      dailyWin();
-      dailyAttemptKey = ''; dailyAttemptStartP = null;
-      if (currentUser) {
-        currentUser.exp = d.exp;
-        currentUser.level = d.level;
-        currentUser.expNext = d.expNext;
-        currentUser.levelExp = d.levelExp;
-        updateUserUI();
-        renderLevelCard(currentUser);
-      }
-      renderModalGain({ expGain: d.expGain, first: d.firstToday, newAchievements: d.newAchievements });
-      if (d.newAchievements && d.newAchievements.length) {
-        sfx('unlock');
-        d.newAchievements.forEach(a => toast('🏅 解锁勋章：' + a.name));
-      }
-      if (d.levelUp) toast('🎉 升级到 Lv.' + d.level + '！');
-      if (d.streak != null && dailyData) dailyData.streak = d.streak;
-      loadAchievements();
-      loadDailyCard();
-    } catch (e) { say('每日挑战未确认完成：' + (e.message || '请检查网络后重试')); }
-    finally { dailySubmitting = false; }
   }
 
   // ===== 成绩分享卡片（阶段③） =====
@@ -1152,48 +1128,71 @@
     el.style.display = '';
   }
 
-  let levelSubmitting = null;
-  async function settleComplete(seconds) {
-    const generation = gameGeneration, owner = currentUser, submitLevel = level, cells = cellsToStr(board);
-    if (levelSubmitting === generation) return;
-    levelSubmitting = generation;
-    try {
-      let key = attemptKey;
-      if (!key) { try { key = await ensureAttemptStarted(); } catch (e) { /* 启动失败则跳过 */ } }
-      if (generation !== gameGeneration || owner !== currentUser) return;
-      if (!key) { say('未登录或尝试启动失败，本次成绩未计入'); return; }
-      const clientSeconds = seconds;
-      const d = await apiCall('game/complete', 'POST', { level: submitLevel, seconds: clientSeconds, attempt_key: key, cells });
-      if (generation !== gameGeneration || owner !== currentUser) return;
-      if (cellsToStr(board) !== cells) { say('提交的棋盘已通过验证，请恢复提交时的棋盘后再次提交'); return; }
-      if (currentUser) {
-        currentUser.exp = d.exp;
-        currentUser.level = d.level;
-        currentUser.expNext = d.expNext;
-        currentUser.levelExp = d.levelExp;
-        updateUserUI();
-        renderLevelCard(currentUser);
+  // 普通关卡和每日挑战共用同一条提交流程。每局只允许一个在途请求。
+  async function settleComplete(clientSeconds) {
+    const state = scoreState, owner = currentUser, daily = dailyMode, lv = level;
+    if (!owner || quickMode || dailyReview || state.busy) return;
+    const active = () => state === scoreState && owner === currentUser && daily === dailyMode && lv === level;
+    const cells = cellsToStr(board);
+    state.retry = false;
+    $('score-retry').hidden = true;
+    if (!state.result) {
+      state.busy = true;
+      try {
+        const key = await ensureAttemptStarted();
+        if (!active()) return;
+        if (!key) throw new Error('计时启动失败');
+        if (cellsToStr(board) !== cells) return;
+        const payload = { seconds: clientSeconds, cells, attempt_key: key };
+        const result = daily
+          ? await apiCall('daily/complete', 'POST', payload)
+          : await apiCall('game/complete', 'POST', { ...payload, level: lv });
+        if (!active()) return;
+        state.result = result;
+        state.cells = cells;
+      } catch (e) {
+        if (active() && cellsToStr(board) === cells) {
+          const reason = e.message || '请检查网络后重试';
+          say((daily ? '每日挑战未确认完成：' : '本关验证失败：') + reason);
+          state.retry = e.status !== 400;
+          $('score-retry').hidden = !state.retry;
+        }
+        return;
+      } finally {
+        state.busy = false;
+        // 若等待期间玩家已改盘，只补交最后的完整棋盘；原盘失败不循环重试。
+        if (active() && !state.result && cellsToStr(board) !== cells) checkComplete();
       }
-      if (d.seconds) {
-        seconds = d.seconds;
-        if (d.bestSeconds) best[level] = d.bestSeconds;
-        $('modal-best').textContent = d.isRecord ? '新纪录！' : fmt(d.bestSeconds || d.seconds);
-        $('modal-record').style.display = d.isRecord ? 'inline-block' : 'none';
-        shareCtx = { mode: 'level', level, seconds: d.seconds, isRecord: !!d.isRecord };
-        $('modal-time').textContent = fmt(seconds);
-        saveGame();
-      }
-      win(d);
-      renderModalGain(d);
-      if (d.newAchievements && d.newAchievements.length) {
-        sfx('unlock');
-        d.newAchievements.forEach(a => toast('🏅 解锁勋章：' + a.name));
-      }
-      if (d.levelUp) toast('🎉 升级到 Lv.' + d.level + '！');
-      loadAchievements();
-    } catch (e) { if (generation === gameGeneration && owner === currentUser) say('本关验证失败：' + (e.message || '请检查网络后重试')); }
-    finally { if (levelSubmitting === generation) levelSubmitting = null; }
+    }
+    // 服务端同一编号只结算一次，不能将已确认的旧结果套到另一个棋盘上。
+    if (state.cells !== cellsToStr(board)) { say('成绩已确认，请恢复提交时的棋盘查看结果'); return; }
+    const d = state.result;
+    if (daily) {
+      dailyAttemptKey = ''; dailyAttemptStartP = null;
+      if (d.streak != null && dailyData) dailyData.streak = d.streak;
+    }
+    if (!daily && !state.shown) syncStateForUser().lastScore = d;
+    win(d);
+    renderModalGain(daily ? { ...d, first: d.firstToday } : d);
+    if (state.shown) return;
+    state.shown = true;
+    currentUser.exp = d.exp;
+    currentUser.level = d.level;
+    currentUser.expNext = d.expNext;
+    currentUser.levelExp = d.levelExp;
+    updateUserUI();
+    renderLevelCard(currentUser);
+    if (d.newAchievements && d.newAchievements.length) {
+      sfx('unlock');
+      d.newAchievements.forEach(a => toast('🏅 解锁勋章：' + a.name));
+    }
+    if (d.levelUp) toast('🎉 升级到 Lv.' + d.level + '！');
+    loadAchievements();
   }
+
+  $('score-retry').onclick = () => {
+    if (!$('score-retry').hidden) checkComplete();
+  };
 
   let syncState = { owner: null, key: '', error: false, failed: new Set(), lastSynced: 0, loading: false, retrying: false };
   let syncSessionId = 0;
@@ -1293,6 +1292,7 @@
         }
         if (currentUser !== owner || saveKey !== ownerKey || !saved.boards || !saved.boards[lv]) return;
         const latest = saved.boards[lv];
+        if (d && d.revision < latest.revision) return;
         latest.revision = d && d.revision ? d.revision : latest.revision || 0;
         if (latest.ts === sentTs) latest.pending = false;
         state.failed.delete(lv);
@@ -1963,10 +1963,12 @@
     }
     if (!isCurrent()) return false;
     // 完成状态独立于最佳成绩：提示局也能通关，但不能生成排行榜成绩。
-    let statChanged = false;
+    let statChanged = false, reload = false;
+    const lastScore = state.lastScore;
     try {
       const st = await apiCall('me/stats', 'GET');
       if (!isCurrent()) return false;
+      if (lastScore !== state.lastScore) return syncProgress();
       const cloudBest = st.bestByLevel || {};
       const cloudCompleted = Array.isArray(st.completedLevels) ? st.completedLevels : Object.keys(cloudBest);
       const nextCompleted = new Set(cloudCompleted.map(Number).filter(lv => Number.isInteger(lv) && lv >= 1 && lv <= N));
@@ -1982,7 +1984,7 @@
       let maxC = 0; completed.forEach(v => { if (v > maxC) maxC = v; });
       const nu = clamp(Number.isInteger(st.unlocked) ? st.unlocked : maxC + 1, 1, N);
       if (nu !== unlocked) { unlocked = nu; statChanged = true; }
-      if (level > unlocked) { level = unlocked; statChanged = true; }
+      if (level > unlocked) { level = unlocked; statChanged = true; reload = true; }
     } catch (e) { /* me/stats 失败不影响棋盘同步 */ }
     if (!isCurrent()) return false;
     saved.boards = saved.boards || {};
@@ -1991,12 +1993,17 @@
       const lv = +k;
       if (!lv || lv < 1 || lv > N) return;
       const c = cloud[lv];
-      const remote = { cells: strToCells(c.cells), notes: objToNotes(c.notes), seconds: c.seconds | 0 };
       const local = saved.boards[lv];
+      const localRev = Number(local && local.revision) || 0, cloudRev = Number(c.revision) || 0;
+      // 拉取期间可能已经上传或恢复了更新的版本，迟到的快照不能再覆盖它。
+      if (localRev > cloudRev) {
+        if (local.pending) pushSavedBoard(lv).catch(() => {});
+        return;
+      }
+      const remote = { cells: strToCells(c.cells), notes: objToNotes(c.notes), seconds: c.seconds | 0 };
       const same = local && cellsToStr(local.cells || []) === cellsToStr(remote.cells)
         && JSON.stringify(notesToObj(local.notes || [])) === JSON.stringify(notesToObj(remote.notes))
         && (local.seconds | 0) === remote.seconds;
-      const localRev = local ? local.revision | 0 : 0, cloudRev = c.revision | 0;
       const localDirty = local && !same && (local.pending
         || (localRev > 0 && localRev === cloudRev)
         || (local.pending === undefined && local.ts && c.updatedMs && local.ts >= c.updatedMs));
@@ -2007,7 +2014,8 @@
         changed = true;
         return;
       }
-      saved.boards[lv] = { cells: remote.cells, notes: remote.notes, seconds: remote.seconds, ts: c.updatedMs || (local && local.ts) || Date.now(), revision: c.revision || 0, pending: false };
+      if (lv === level && !same) reload = true;
+      saved.boards[lv] = { cells: remote.cells, notes: remote.notes, seconds: remote.seconds, ts: c.updatedMs || (local && local.ts) || Date.now(), revision: cloudRev, pending: false };
       changed = true;
     });
     Object.keys(saved.boards).forEach(k => {
@@ -2015,6 +2023,7 @@
       if (!lv || lv < 1 || lv > N || cloud[lv]) return;
       const b = saved.boards[lv];
       if (!b || !Array.isArray(b.cells)) return;
+      if (b.pending === false && b.revision > 0) return;
       b.pending = true;
       b.conflicted = false;
       changed = true;
@@ -2026,7 +2035,8 @@
     state.lastSynced = Date.now();
     renderSyncStatus();
     if (statChanged) render();
-    return changed || statChanged;
+    // 其他关卡的更新不能重置当前对局的计时、结算或重试入口。
+    return !quickMode && !dailyMode && (reload || (statChanged && !saved.boards[level]));
   }
 
   async function initAuth() {

@@ -10,7 +10,7 @@ const solved = Array.from({ length: 81 }, (_, i) => (Math.floor(i / 9) * 3 + Mat
 function runtime(overrides = {}) {
   const calls = [];
   const context = vm.createContext({ board: solved.slice(), solution: solved.slice(), dailyMode: false, quickMode: false, currentUser: null, seconds: 42,
-    win: () => calls.push('win'), settleComplete: () => calls.push('server'), settleDaily: () => calls.push('daily'), say: () => calls.push('error'), ...overrides });
+    win: () => calls.push('win'), settleComplete: () => calls.push('server'), say: () => calls.push('error'), ...overrides });
   vm.runInContext(extract('  function duplicate(', '  function enter('), context);
   return { context, calls };
 }
@@ -36,7 +36,7 @@ test('游客按数独规则本地完成，登录用户和每日挑战使用服�
   rt.context.checkComplete();
   rt.context.dailyMode = true;
   rt.context.checkComplete();
-  assert.deepEqual(rt.calls, ['win', 'error', 'server', 'daily']);
+  assert.deepEqual(rt.calls, ['win', 'error', 'server', 'server']);
   rt.context.board[0] = 0;
   assert.equal(rt.context.checkComplete(), false);
 });
@@ -61,7 +61,7 @@ test('撤销后可重做，新落子会清空重做栈', () => {
   const code = extract('  function snapshot()', '  function reviewLine(');
   const ctx = vm.createContext({
     board: [5], notes: [new Set([1])], history: [], redoStack: [], dailyReview: false,
-    saveGame() {}, render() {}, say() {}
+    saveGame() {}, render() {}, say() {}, checkComplete() {}
   });
   vm.runInContext(code, ctx);
   ctx.history.push({ board: [0], notes: [new Set()] });
@@ -81,7 +81,7 @@ function moveRuntime(overrides = {}) {
     notes: Array.from({ length: 81 }, () => new Set()), history: [], redoStack: [],
     selected: 0, dailyReview: false, dailyMode: false, quickMode: false, currentUser: null,
     playStart: 1, noteMode: false, errorCount: 0, challenge: false, seconds: 0, autoNotes: true,
-    saveGame() {}, render() {}, sfx() {}, say() {}, win() {}, settleDaily() {}, settleComplete() {}, ...overrides
+    saveGame() {}, render() {}, sfx() {}, say() {}, win() {}, settleComplete() {}, ...overrides
   });
   vm.runInContext(extract('  function duplicate(', '  function erase()'), context);
   return context;
